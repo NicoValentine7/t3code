@@ -126,6 +126,7 @@ const makeHarness = Effect.fn("TestRemoteAuthorization.makeHarness")(function* (
   readonly bootstrap?: RelayEnvironmentConnectResponse;
   readonly beforeBootstrap?: Effect.Effect<void, ManagedRelay.ManagedRelayClientError>;
   readonly beforePut?: Effect.Effect<void>;
+  readonly configured?: boolean;
   readonly clerkToken?: ClientCapabilities.CloudSession["Service"]["clerkToken"];
   readonly credentials?: ReadonlyArray<readonly [string, ConnectionCredential]>;
   readonly directWebSocketHeaders?: boolean;
@@ -221,6 +222,7 @@ const makeHarness = Effect.fn("TestRemoteAuthorization.makeHarness")(function* (
         Layer.succeed(ManagedRelay.ManagedRelayDpopSigner, signer),
         Layer.succeed(ManagedRelay.ManagedRelayClient, relay),
         Layer.succeed(ClientCapabilities.CloudSession, {
+          ...(input.configured === undefined ? {} : { configured: input.configured }),
           identity: Ref.get(session),
           clerkToken: input.clerkToken ?? Effect.succeed("clerk-session"),
         }),
@@ -1215,6 +1217,25 @@ describe("RemoteEnvironmentAuthorization", () => {
         yield* Deferred.succeed(release, undefined);
         yield* Fiber.join(pending);
       }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("blocks cloud authorization when T3 Connect is unconfigured", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ configured: false, responses: [] });
+      yield* Ref.set(harness.session, Option.none());
+      const failure = yield* Effect.gen(function* () {
+        const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+        return yield* remote
+          .authorizeDpopHttp({ expectedEnvironmentId: ENVIRONMENT_ID })
+          .pipe(Effect.flip);
+      }).pipe(Effect.provide(harness.layer));
+      expect(failure).toMatchObject({
+        _tag: "ConnectionBlockedError",
+        reason: "configuration",
+        hop: "relay",
+      });
+      expect(yield* Ref.get(harness.bootstrapCalls)).toBe(0);
     }),
   );
 

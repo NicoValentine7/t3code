@@ -30,6 +30,7 @@ export interface CloudSessionIdentity {
 export class CloudSession extends Context.Service<
   CloudSession,
   {
+    readonly configured?: boolean;
     readonly identity: Effect.Effect<Option.Option<CloudSessionIdentity>>;
     readonly clerkToken: Effect.Effect<string, ConnectionAttemptError>;
   }

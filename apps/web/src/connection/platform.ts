@@ -45,6 +45,7 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import { FetchHttpClient } from "effect/http";
 
+import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { APP_VERSION } from "../branding";
 import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
 import * as PrimaryEnvironmentHttpLayer from "../environments/primary/httpLayer";
@@ -410,6 +411,7 @@ const layerCapabilities = Layer.effectContext(
       metadata: currentClientMetadata(),
     });
     const cloudSession = ClientCapabilities.CloudSession.of({
+      configured: hasCloudPublicConfig(),
       identity: Effect.sync(() =>
         Option.fromNullishOr(appAtomRegistry.get(managedRelaySessionAtom)),
       ),

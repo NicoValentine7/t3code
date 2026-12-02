@@ -461,6 +461,17 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
   const getDpopToken = Effect.fn("clientRuntime.connection.remote.getDpopToken")(function* (
     input: Parameters<RemoteEnvironmentAuthorization["Service"]["authorizeDpopHttp"]>[0],
   ) {
+    if (cloudSession.configured === false) {
+      return yield* new ConnectionBlockedError({
+        reason: "configuration",
+        hop: "relay",
+        ...translatableDetail(
+          msg(
+            "T3 Connect is not configured in this build. Pair this environment directly over LAN or Tailscale.",
+          ),
+        ),
+      });
+    }
     const session = yield* cloudSession.identity;
     if (Option.isNone(session)) {
       return yield* sessionPending();

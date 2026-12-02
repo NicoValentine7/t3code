@@ -309,6 +309,11 @@ export function mergeLearnedRoutes(input: {
     reported.set(url.origin, url);
     if (endpoint.kind === "tailnet") tailscaleOrigins.add(url.origin);
   }
+  const canBorrowSharedCredential = (url: URL, origin: string): boolean =>
+    sharedCredential !== undefined &&
+    (url.protocol !== "http:" ||
+      tailscaleOrigins.has(origin) ||
+      tokenAllowsPlainHttp(saved, sharedCredential));
   const normalized = (url: string) => url.replace(/\/+$/, "");
   const known = new Set(
     saved.flatMap((route) => {
@@ -325,22 +330,19 @@ export function mergeLearnedRoutes(input: {
           : withNetwork(route, tailscaleOrigins.has(normalized(url))),
       ];
     }
-    if (url === null || !reported.has(normalized(url)) || known.has(normalized(url))) return [];
-    if (sendsTokenInClear(saved, route, tailscaleOrigins.has(normalized(url)))) return [];
-    known.add(normalized(url));
-    return [withNetwork(route, tailscaleOrigins.has(normalized(url)))];
+    if (url === null) return [];
+    const origin = normalized(url);
+    const reportedUrl = reported.get(origin);
+    if (!reportedUrl || known.has(origin)) return [];
+    if (isRelayLearnedRoute(route) && canBorrowSharedCredential(reportedUrl, origin)) return [];
+    if (sendsTokenInClear(saved, route, tailscaleOrigins.has(origin))) return [];
+    known.add(origin);
+    return [withNetwork(route, tailscaleOrigins.has(origin))];
   });
   let next: ReadonlyArray<ConnectionRoute> = kept;
   for (const url of reported.values()) {
     if (known.has(url.origin)) continue;
-    if (
-      url.protocol === "http:" &&
-      sharedCredential !== undefined &&
-      !tailscaleOrigins.has(url.origin) &&
-      !tokenAllowsPlainHttp(saved, sharedCredential)
-    ) {
-      continue;
-    }
+    if (authorization === undefined && !canBorrowSharedCredential(url, url.origin)) continue;
     const httpBaseUrl = `${url.origin}/`;
     const connectionId = learnedConnectionId(
       entry.target.environmentId,

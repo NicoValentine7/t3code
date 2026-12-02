@@ -2606,6 +2606,7 @@
   "fa218ed09d743bea": "Din molninloggning har ändrats. Logga in igen för att auktorisera miljön.",
   "b333695edbedd54d": "Väntar på att inloggningen till T3 Connect ska laddas.",
   "84d2e00915e85ac4": "Kunde inte skapa miljöns auktoriseringsbevis.",
+  "dd93da425efe4bcb": "T3 Connect är inte konfigurerat i den här versionen. Parkoppla miljön direkt via det lokala nätverket eller Tailscale.",
   "bb92b468263bf828": "Kunde inte läsa in miljöns auktoriseringsnyckel.",
   "10a08bee0ec77b65": "Tidsgränsen nåddes när miljöns autentiseringsuppgift skulle förnyas.",
   "9c707077ee352c90": [
@@ -2619,6 +2620,7 @@
     " för att ansluta."
   ],
   "061db4286660c980": "Den här enheten är offline",
+  "5fc7158841e5642d": "T3 Connect är inte konfigurerat i den här versionen",
   "7ada273df5553bca": "Den här enheten läser fortfarande in sin T3 Connect-inloggning",
   "bc1e9f13486ec3a5": [["host"], " väntar på att någon ska godkänna den här enheten"],
   "48914c27b7c236c1": [["host"], " kör en äldre T3 Code"],
@@ -2647,6 +2649,12 @@
     " eller kör `t3 connect status`."
   ],
   "b3fb340aca1c3cf1": "Anslut den här enheten till internet. T3 Code återansluter av sig själv.",
+  "534f4d7d6185af79": [
+    "Kör `t3 pair` på ",
+    ["host"],
+    " för att parkoppla direkt via det lokala nätverket eller Tailscale."
+  ],
+  "668ba89feb34fe30": "Ta bort T3 Connect-rutten om du inte längre behöver den.",
   "6c121f1343c70355": "Vänta en stund. T3 Code försöker igen av sig själv.",
   "50aa3d832d08ed63": "Om den fortsätter att vänta, läs in igen eller starta om T3 Code på den här enheten.",
   "d8acbd125d2486c5": [

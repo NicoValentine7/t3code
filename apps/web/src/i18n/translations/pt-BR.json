@@ -2599,6 +2599,7 @@
   "fa218ed09d743bea": "Seu login na nuvem mudou. Entre novamente para autorizar o ambiente.",
   "b333695edbedd54d": "Aguardando o login do T3 Connect carregar.",
   "84d2e00915e85ac4": "Não foi possível criar a prova de autorização do ambiente.",
+  "dd93da425efe4bcb": "O T3 Connect não está configurado nesta versão. Faça o pareamento direto com este ambiente pela rede local ou pelo Tailscale.",
   "bb92b468263bf828": "Não foi possível carregar a chave de autorização do ambiente.",
   "10a08bee0ec77b65": "Tempo esgotado ao renovar a credencial do ambiente.",
   "9c707077ee352c90": [
@@ -2612,6 +2613,7 @@
     " para se conectar."
   ],
   "061db4286660c980": "Este dispositivo está offline",
+  "5fc7158841e5642d": "O T3 Connect não está configurado nesta versão",
   "7ada273df5553bca": "Este dispositivo ainda está carregando o login do T3 Connect",
   "bc1e9f13486ec3a5": [["host"], " está aguardando alguém aprovar este dispositivo"],
   "48914c27b7c236c1": [["host"], " usa uma versão antiga do T3 Code"],
@@ -2640,6 +2642,12 @@
     ", verifique Configurações > Compartilhamento e acesso ou execute `t3 connect status`."
   ],
   "b3fb340aca1c3cf1": "Conecte este dispositivo à internet. O T3 Code se reconecta sozinho.",
+  "534f4d7d6185af79": [
+    "Em ",
+    ["host"],
+    ", execute `t3 pair` para fazer o pareamento direto pela rede local ou pelo Tailscale."
+  ],
+  "668ba89feb34fe30": "Remova a rota do T3 Connect se não precisar mais dela.",
   "6c121f1343c70355": "Aguarde um momento. O T3 Code tenta novamente sozinho.",
   "50aa3d832d08ed63": "Se continuar aguardando, recarregue ou reinicie o T3 Code neste dispositivo.",
   "d8acbd125d2486c5": [

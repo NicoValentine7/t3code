@@ -53,6 +53,7 @@ interface Located {
     | "offline"
     | "outdated"
     | "released"
+    | "unconfigured"
     | "session_pending"
     | null;
   /** The failure named no hop, so the hops before this one were never probed. */
@@ -74,6 +75,9 @@ function locate(input: ConnectionDiagnosisInput): Located | null {
   }
   if (failure?.reason === "session-pending") {
     return { hop: "device", cause: "session_pending" };
+  }
+  if (failure?.hop === "relay" && failure.reason === "configuration") {
+    return { hop: "relay", cause: "unconfigured" };
   }
   if (failure?.hop !== undefined) {
     return { hop: failure.hop, cause: failure.failureCause ?? null };
@@ -106,6 +110,8 @@ function headline(
   switch (located.cause) {
     case "offline":
       return resolve(msg("This device is offline"));
+    case "unconfigured":
+      return resolve(msg("T3 Connect is not configured in this build"));
     case "session_pending":
       return resolve(msg("This device is still loading its T3 Connect sign-in"));
     case "approval_pending":
@@ -174,6 +180,11 @@ function steps(
   switch (located.cause) {
     case "offline":
       return [resolve(msg("Connect this device to the internet. T3 Code reconnects on its own."))];
+    case "unconfigured":
+      return [
+        resolve(msg`On ${{ host }}, run \`t3 pair\` to pair directly over LAN or Tailscale.`),
+        resolve(msg("Remove the T3 Connect route if you no longer need it.")),
+      ];
     case "session_pending":
       return [
         resolve(msg("Wait a moment. T3 Code retries on its own.")),
@@ -282,8 +293,10 @@ function steps(
 function helpSection(
   located: Located,
   failure: ConnectionAttemptError | null,
-): T3ConnectTroubleshootingSection {
+): T3ConnectTroubleshootingSection | null {
   switch (located.cause) {
+    case "unconfigured":
+      return null;
     case "offline":
       return "this-device-cant-reach-t3-connect";
     case "outdated":
@@ -413,15 +426,14 @@ export function presentConnectionDiagnosis(
   add(resolve(msg({ context: "diagnostics field label" })`Error`), failure?.detail);
   add(resolve(msg("Trace ID")), failure?.traceId);
 
+  const section =
+    relayPath || located.cause === "session_pending" ? helpSection(located, failure) : null;
   return {
     headline: headline(host, located, failure, resolve),
     hops,
     steps: steps(host, located, failure, resolve),
     facts,
-    moreInfoUrl:
-      relayPath || located.cause === "session_pending"
-        ? t3ConnectTroubleshootingUrl(helpSection(located, failure))
-        : null,
+    moreInfoUrl: section === null ? null : t3ConnectTroubleshootingUrl(section),
   };
 }
 

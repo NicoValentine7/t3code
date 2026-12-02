@@ -2569,6 +2569,7 @@
   "fa218ed09d743bea": "Your cloud sign-in changed. Sign in again to authorize the environment.",
   "b333695edbedd54d": "Waiting for the T3 Connect sign-in to load.",
   "84d2e00915e85ac4": "Could not create the environment authorization proof.",
+  "dd93da425efe4bcb": "T3 Connect is not configured in this build. Pair this environment directly over LAN or Tailscale.",
   "bb92b468263bf828": "Could not load the environment authorization key.",
   "10a08bee0ec77b65": "Timed out renewing the environment credential.",
   "9c707077ee352c90": [
@@ -2582,6 +2583,7 @@
     " to connect."
   ],
   "061db4286660c980": "This device is offline",
+  "5fc7158841e5642d": "T3 Connect is not configured in this build",
   "7ada273df5553bca": "This device is still loading its T3 Connect sign-in",
   "bc1e9f13486ec3a5": [["host"], " is waiting for someone to approve this device"],
   "48914c27b7c236c1": [["host"], " runs an older T3 Code"],
@@ -2610,6 +2612,8 @@
     ", check Settings > Sharing & access or run `t3 connect status`."
   ],
   "b3fb340aca1c3cf1": "Connect this device to the internet. T3 Code reconnects on its own.",
+  "534f4d7d6185af79": ["On ", ["host"], ", run `t3 pair` to pair directly over LAN or Tailscale."],
+  "668ba89feb34fe30": "Remove the T3 Connect route if you no longer need it.",
   "6c121f1343c70355": "Wait a moment. T3 Code retries on its own.",
   "50aa3d832d08ed63": "If it keeps waiting, reload or restart T3 Code on this device.",
   "d8acbd125d2486c5": [

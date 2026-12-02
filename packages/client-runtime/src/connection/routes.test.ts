@@ -271,6 +271,37 @@ describe("learned routes", () => {
     ).toBeNull();
   });
 
+  it.each([
+    { active: LAN, kind: "tailnet", origin: "http://100.101.102.103:3773", upgrade: true },
+    { active: PUBLIC, kind: "lan", origin: "http://192.168.1.10:3773", upgrade: false },
+  ])(
+    "updates a relay-learned $kind route only if the paired credential is safe",
+    ({ active, kind, origin, upgrade }) => {
+      const reported = [{ kind, httpBaseUrl: origin }];
+      const saved = mergeLearnedRoutes({
+        entry: relayOnly,
+        activeRoute: RELAY,
+        reported,
+        allowInsecure: true,
+      })!;
+      const entry = entryWithRoutes(relayOnly, [active, ...saved]);
+      const updated = mergeLearnedRoutes({
+        entry,
+        activeRoute: active,
+        reported,
+        allowInsecure: true,
+      });
+      if (!upgrade) {
+        expect(updated).toBeNull();
+        expect(profileOf(saved[0]!)).toMatchObject({ authorization: "t3-connect" });
+        return;
+      }
+      expect(ids(updated)).toEqual(["lan", `learned:${ENVIRONMENT_ID}:${origin}@lan`, "relay"]);
+      expect(profileOf(updated![1]!)).not.toHaveProperty("authorization");
+      expect(profileOf(updated![1]!)).toMatchObject({ learned: true, network: "tailscale" });
+    },
+  );
+
   it("borrows the paired token when learned over a bearer route", () => {
     const entry: ConnectionCatalogEntry = {
       ...relayOnly,

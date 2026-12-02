@@ -262,6 +262,14 @@ describe("ConnectionDriver", () => {
         detail: "The host only publishes activity.",
       }),
     };
+    const unconfiguredRelay = {
+      ...relay,
+      failure: new ConnectionBlockedError({
+        reason: "configuration",
+        hop: "relay",
+        detail: "T3 Connect is not configured.",
+      }),
+    };
     const unlinkedRelay = {
       ...relay,
       failure: new ConnectionBlockedError({
@@ -290,6 +298,18 @@ describe("ConnectionDriver", () => {
     };
 
     it.effect.each([
+      {
+        name: "stops when only an unconfigured relay is available",
+        primary: unconfiguredRelay,
+        alternates: [],
+        expected: unconfiguredRelay.failure,
+      },
+      {
+        name: "retries an unreachable direct route alongside an unconfigured relay",
+        primary: unconfiguredRelay,
+        alternates: [unreachable],
+        expected: unreachable.failure,
+      },
       {
         name: "keeps the refusal when relay is the only route",
         primary: relay,

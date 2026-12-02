@@ -2614,6 +2614,7 @@
   "fa218ed09d743bea": "Votre connexion cloud a changé. Reconnectez-vous pour autoriser l’environnement.",
   "b333695edbedd54d": "En attente du chargement de la connexion T3 Connect.",
   "84d2e00915e85ac4": "Impossible de créer la preuve d’autorisation de l’environnement.",
+  "dd93da425efe4bcb": "T3 Connect n’est pas configuré dans cette version. Associez cet environnement directement via le réseau local ou Tailscale.",
   "bb92b468263bf828": "Impossible de charger la clé d’autorisation de l’environnement.",
   "10a08bee0ec77b65": "Délai dépassé lors du renouvellement des identifiants de l’environnement.",
   "9c707077ee352c90": [
@@ -2627,6 +2628,7 @@
     " pour vous connecter."
   ],
   "061db4286660c980": "Cet appareil est hors ligne",
+  "5fc7158841e5642d": "T3 Connect n’est pas configuré dans cette version",
   "7ada273df5553bca": "Cet appareil charge encore sa connexion T3 Connect",
   "bc1e9f13486ec3a5": [["host"], " attend que quelqu’un approuve cet appareil"],
   "48914c27b7c236c1": [["host"], " utilise une ancienne version de T3 Code"],
@@ -2655,6 +2657,12 @@
     ", vérifiez Paramètres > Partage et accès ou exécutez `t3 connect status`."
   ],
   "b3fb340aca1c3cf1": "Connectez cet appareil à Internet. T3 Code se reconnecte tout seul.",
+  "534f4d7d6185af79": [
+    "Sur ",
+    ["host"],
+    ", exécutez `t3 pair` pour associer l’appareil directement via le réseau local ou Tailscale."
+  ],
+  "668ba89feb34fe30": "Supprimez la route T3 Connect si vous n’en avez plus besoin.",
   "6c121f1343c70355": "Patientez un instant. T3 Code réessaie tout seul.",
   "50aa3d832d08ed63": "Si l’attente se prolonge, rechargez ou redémarrez T3 Code sur cet appareil.",
   "d8acbd125d2486c5": [

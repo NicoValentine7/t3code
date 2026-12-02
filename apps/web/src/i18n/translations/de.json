@@ -2620,6 +2620,7 @@
   "fa218ed09d743bea": "Deine Cloud-Anmeldung hat sich geändert. Melde dich erneut an, um die Umgebung zu autorisieren.",
   "b333695edbedd54d": "Warte, bis die Anmeldung bei T3 Connect geladen ist.",
   "84d2e00915e85ac4": "Der Autorisierungsnachweis für die Umgebung konnte nicht erstellt werden.",
+  "dd93da425efe4bcb": "T3 Connect ist in diesem Build nicht konfiguriert. Kopple diese Umgebung direkt über das LAN oder Tailscale.",
   "bb92b468263bf828": "Der Autorisierungsschlüssel der Umgebung konnte nicht geladen werden.",
   "10a08bee0ec77b65": "Zeitüberschreitung beim Erneuern der Zugangsdaten der Umgebung.",
   "9c707077ee352c90": [
@@ -2633,6 +2634,7 @@
     ", um dich zu verbinden."
   ],
   "061db4286660c980": "Dieses Gerät ist offline",
+  "5fc7158841e5642d": "T3 Connect ist in diesem Build nicht konfiguriert",
   "7ada273df5553bca": "Dieses Gerät lädt noch seine T3-Connect-Anmeldung",
   "bc1e9f13486ec3a5": [["host"], " wartet darauf, dass jemand dieses Gerät genehmigt"],
   "48914c27b7c236c1": [["host"], " verwendet eine ältere T3-Code-Version"],
@@ -2665,6 +2667,12 @@
     " Einstellungen > Freigabe & Zugriff oder führe `t3 connect status` aus."
   ],
   "b3fb340aca1c3cf1": "Verbinde dieses Gerät mit dem Internet. T3 Code verbindet sich von selbst neu.",
+  "534f4d7d6185af79": [
+    "Führe auf ",
+    ["host"],
+    " `t3 pair` aus, um das Gerät direkt über das LAN oder Tailscale zu koppeln."
+  ],
+  "668ba89feb34fe30": "Entferne die T3 Connect-Route, wenn du sie nicht mehr brauchst.",
   "6c121f1343c70355": "Warte einen Moment. T3 Code versucht es von selbst erneut.",
   "50aa3d832d08ed63": "Wenn es weiter wartet, lade T3 Code auf diesem Gerät neu oder starte es neu.",
   "d8acbd125d2486c5": [

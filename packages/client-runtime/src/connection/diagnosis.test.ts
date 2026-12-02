@@ -108,6 +108,18 @@ describe("presentConnectionDiagnosis", () => {
     expect(diagnosis?.steps.join(" ")).not.toContain("this device");
   });
 
+  it("recommends direct pairing when the build has no T3 Connect configuration", () => {
+    const failure = new ConnectionBlockedError({
+      reason: "configuration",
+      hop: "relay",
+      detail: "Unconfigured.",
+    });
+    const diagnosis = diagnose({ ...backoff(failure), phase: "blocked", retryAt: null });
+    expect(diagnosis?.headline).toBe("T3 Connect is not configured in this build");
+    expect(diagnosis?.steps.join(" ")).toMatch(/Mac mini.*t3 pair.*LAN or Tailscale/);
+    expect(diagnosis?.moreInfoUrl).toBeNull();
+  });
+
   it("reports this device as offline before any other hop", () => {
     const state = { ...backoff(unavailable("tunnel_down")), network: "offline" as const };
     expect(diagnose(state)?.headline).toBe("This device is offline");
