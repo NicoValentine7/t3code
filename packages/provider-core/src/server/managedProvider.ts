@@ -180,15 +180,17 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       if (state.enrichmentGeneration !== generation) {
         return [null, state] as const;
       }
-      // Enrichment must not revert usage updates newer than its input snapshot.
+      // Enrichment must not revert usage updates newer than its input snapshot,
+      // except when the snapshot itself reports sign-out (unauthenticated).
+      const signedOut = nextSnapshot.auth.status === "unauthenticated";
       const merged = withUsageLimits(
-        state.usageAuthLabel === undefined
+        signedOut || state.usageAuthLabel === undefined
           ? nextSnapshot
           : {
               ...nextSnapshot,
               auth: { ...nextSnapshot.auth, label: state.usageAuthLabel ?? undefined },
             },
-        state.snapshot.usageLimits,
+        signedOut ? undefined : state.snapshot.usageLimits,
       );
       if (state.published && Equal.equals(state.snapshot, merged)) {
         return [null, state] as const;
