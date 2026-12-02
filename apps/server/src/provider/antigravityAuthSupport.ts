@@ -39,6 +39,7 @@ const maxStdoutLineBytes = 16 * 1024 * 1024;
 const authPrefixBytes = new TextEncoder().encode(ANTIGRAVITY_AUTH_STDOUT_PREFIX);
 const decodeUrl = Schema.decodeUnknownEffect(Schema.URLFromString);
 const decodeBrowserHelperUrl = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.String));
+const decodeCliSettings = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 const ProfileSettingsFile = Schema.Struct({
   auth: Schema.Struct({ type: Schema.String }),
   gcp: Schema.optional(
@@ -47,7 +48,19 @@ const ProfileSettingsFile = Schema.Struct({
       location: Schema.optional(Schema.String),
     }),
   ),
+  permissions: Schema.optional(
+    Schema.Struct({
+      allow: Schema.optional(Schema.Array(Schema.String)),
+      ask: Schema.optional(Schema.Array(Schema.String)),
+      deny: Schema.optional(Schema.Array(Schema.String)),
+    }),
+  ),
+  trustedWorkspaces: Schema.optional(Schema.Array(Schema.String)),
 });
+type InheritedProfileSettings = Pick<
+  typeof ProfileSettingsFile.Type,
+  "permissions" | "trustedWorkspaces"
+>;
 const encodeProfileSettings = Schema.encodeSync(Schema.fromJsonString(ProfileSettingsFile));
 const isAcpRequestError = Schema.is(AcpErrors.AcpRequestError);
 const isAcpTransportError = Schema.is(AcpErrors.AcpTransportError);
@@ -138,16 +151,76 @@ export function antigravityAuthConfigIssue(auth: AntigravityAuthConfig): string 
   }
 }
 
+function isJsonObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isStringArray(value: unknown): value is readonly string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+const readAntigravityCliSettings = Effect.fn("readAntigravityCliSettings")(function* (
+  settingsPath: string,
+): Effect.fn.Return<InheritedProfileSettings, never, FileSystem.FileSystem> {
+  const fs = yield* FileSystem.FileSystem;
+  const text = yield* fs.readFileString(settingsPath).pipe(
+    Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
+    Effect.catch(() =>
+      Effect.logWarning("Antigravity CLI settings could not be read.").pipe(Effect.as(undefined)),
+    ),
+  );
+  if (text === undefined) return {};
+
+  const parsed = decodeCliSettings(text);
+  if (Option.isNone(parsed) || !isJsonObject(parsed.value)) {
+    yield* Effect.logWarning("Antigravity CLI settings must contain a JSON object.");
+    return {};
+  }
+
+  const { permissions: cliPermissions, trustedWorkspaces } = parsed.value;
+  const permissionKeys = ["allow", "ask", "deny"] as const;
+  const permissions: Partial<Record<(typeof permissionKeys)[number], readonly string[]>> = {};
+  if (isJsonObject(cliPermissions)) {
+    for (const key of permissionKeys) {
+      const list = cliPermissions[key];
+      if (isStringArray(list)) {
+        permissions[key] = list;
+      } else if (list !== undefined) {
+        yield* Effect.logWarning(
+          `Antigravity CLI settings permissions.${key} must be an array of strings.`,
+        );
+      }
+    }
+  } else if (cliPermissions !== undefined) {
+    yield* Effect.logWarning("Antigravity CLI settings permissions must be an object.");
+  }
+  const workspaces = isStringArray(trustedWorkspaces) ? trustedWorkspaces : undefined;
+  if (trustedWorkspaces !== undefined && workspaces === undefined) {
+    yield* Effect.logWarning(
+      "Antigravity CLI settings trustedWorkspaces must be an array of strings.",
+    );
+  }
+
+  return {
+    ...(Object.keys(permissions).length > 0 ? { permissions } : {}),
+    ...(workspaces === undefined ? {} : { trustedWorkspaces: workspaces }),
+  };
+});
+
 /**
  * `auth.type` names the selected method so a native logout clears only that method's credentials
  * instead of every stored token. Never holds a credential.
  */
-function antigravityProfileSettings(auth: AntigravityAuthConfig): string {
+function antigravityProfileSettings(
+  auth: AntigravityAuthConfig,
+  inherited: InheritedProfileSettings,
+): string {
   const gcp = {
     ...(auth.gcpProject ? { project: auth.gcpProject } : {}),
     ...(auth.gcpLocation ? { location: auth.gcpLocation } : {}),
   };
   return `${encodeProfileSettings({
+    ...inherited,
     auth: { type: auth.authMethod },
     ...(Object.keys(gcp).length > 0 ? { gcp } : {}),
   })}\n`;
@@ -250,6 +323,7 @@ class AntigravitySkillLinkError extends Schema.TaggedError<AntigravitySkillLinkE
 const antigravityUserConfigFiles = [
   ["AGENTS.md"],
   ["GEMINI.md"],
+  ["config", "AGENTS.md"],
   ["config", "skills.json"],
 ] as const;
 
@@ -268,6 +342,11 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
   for (const [link, target, type] of [
     [links[0], targets[0], directoryType],
     [links[1], targets[1], directoryType],
+    [
+      path.join(input.profileDirectory, "config", "rules"),
+      path.join(userGemini, "config", "rules"),
+      directoryType,
+    ],
     // File symlinks need elevation or Developer Mode on Windows, so config files are copied there.
     ...(input.platform === "win32"
       ? []
@@ -520,8 +599,14 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
         );
     }
   }
+  const inherited = yield* readAntigravityCliSettings(
+    path.join(userHome, ".gemini", "antigravity-cli", "settings.json"),
+  );
   yield* fs
-    .writeFileString(path.join(acpDirectory, "settings.json"), antigravityProfileSettings(auth))
+    .writeFileString(
+      path.join(acpDirectory, "settings.json"),
+      antigravityProfileSettings(auth, inherited),
+    )
     .pipe(
       Effect.mapError(() =>
         authSupportError("The Antigravity profile settings could not be written."),
