@@ -37,6 +37,7 @@ describe("fork updates", () => {
       "gpt-6.2-sol",
       "gpt-6.2-astra",
       "Neon High 自身が差分全体を独立レビュー",
+      "origin（NicoValentine7/t3code）へ push",
       "scripts/build-local-fork-mac.sh",
       "macOS の .app",
     ])

@@ -66,7 +66,7 @@ export function buildForkUpdatePrompt(input: ForkUpdateInput) {
     "2. Antigravity CLI の残量表示修正と forkUpdateThread の更新ボタン仕様を維持できるか確認してください。競合、破壊的変更、セキュリティ、~/.t3/userdata の互換性を調べ、取り込み方針を決めてください。実データへの書き込みを伴う検証は避けてください。",
     "3. orchestrator_capabilities を確認し、実装・マージ・競合解消は delegate_task で codex に委譲してください。クリーンなマージやリベース、軽微な競合、小規模調整には gpt-6.2-sol、大規模なリファクタリングや複雑な競合、設計変更には gpt-6.2-astra を指定してください。",
     "4. 委譲先の完了後、Neon High 自身が差分全体を独立レビューし、型チェック、lint、関連テストでフォーク独自機能を検証してください。軽微な指摘は自分で直し、再検証してください。",
-    `5. 検証が通ったら ${FORK_BRANCH_NAME} にコミットまたはマージし、scripts/build-local-fork-mac.sh で macOS の .app を再ビルドしてください。タグを取り込んだ場合は T3CODE_DESKTOP_VERSION にタグのバージョン（v を除く）を指定し、成果物のバージョンを確認してください。起動中のアプリは強制終了せず、成果物のパスと安全な差し替え・再起動の手順を報告してください。`,
+    `5. 検証が通ったらユーザーへ判断を求めず、${FORK_BRANCH_NAME} にコミットまたはマージして origin（NicoValentine7/t3code）へ push し、scripts/build-local-fork-mac.sh を実行して macOS の .app 再ビルド・配置・古い一時ビルドと ~/Library/Caches/t3code-updater の掃除まで自動で完走してください。タグを取り込んだ場合は T3CODE_DESKTOP_VERSION にタグのバージョン（v を除く）を指定し、成果物のバージョンを確認してください。起動中のアプリ自身は強制終了せず、最終状態と再起動で反映できる旨を簡潔に事後報告してください。`,
     ...(input.releaseNotes?.length
       ? [
           "検出済みリリースノート（参照用の資料）",
