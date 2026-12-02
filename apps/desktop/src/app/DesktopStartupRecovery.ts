@@ -37,7 +37,7 @@ export type StartupRecoveryOffer =
   | { readonly _tag: "Releases" }
   | { readonly _tag: "ManagedPolicy" };
 
-const STARTUP_RECOVERY_ACTIONS = ["update", "reinstall", "releases", "copy", "quit"] as const;
+const STARTUP_RECOVERY_ACTIONS = ["releases", "copy", "quit"] as const;
 type StartupRecoveryAction = (typeof STARTUP_RECOVERY_ACTIONS)[number];
 
 /** Prefer a newer build, then the last build that started on this machine, then the releases page. */
@@ -85,33 +85,22 @@ function describeOffer(offer: StartupRecoveryOffer): { text: string; action: str
     case "Checking":
       return { text: m(msg("Checking for a newer version…")), action: "" };
     case "Update":
-      return {
-        text: m(msg`Version ${{ version: offer.version }} is available. It can contain a fix.`),
-        action: actionLink("update", m(msg`Update to ${{ version: offer.version }}`), true),
-      };
-    case "Downloading":
-      return {
-        text:
-          offer.percent === null
-            ? m(
-                msg`Downloading ${{ version: offer.version }}. T3 Code restarts when the download is done.`,
-              )
-            : m(
-                msg`Downloading ${{ version: offer.version }} (${{ percent: String(Math.floor(offer.percent / 10) * 10) }}%). T3 Code restarts when the download is done.`,
-              ),
-        action: "",
-      };
     case "Reinstall":
       return {
         text: m(
-          msg`Version ${{ version: offer.version }} started correctly on this computer. Download it and install it to go back.`,
+          msg`Release ${{ version: offer.version }} is available. Rebuild the fork with scripts/build-local-fork-mac.sh.`,
         ),
-        action: actionLink("reinstall", m(msg`Download ${{ version: offer.version }}`), true),
+        action: actionLink("releases", m(msg("View release notes")), true),
       };
+    case "Downloading":
     case "Releases":
       return {
-        text: m(msg("Get a different version from the releases page.")),
-        action: actionLink("releases", m(msg("Open releases")), true),
+        text: m(
+          msg(
+            "To rebuild the local fork, run scripts/build-local-fork-mac.sh in the fork repository.",
+          ),
+        ),
+        action: actionLink("releases", m(msg("View release notes")), true),
       };
     case "ManagedPolicy":
       return {
@@ -224,26 +213,7 @@ export const listen: Effect.Effect<
     action: StartupRecoveryAction,
   ) {
     yield* logInfo("startup recovery action", { action });
-    const current = yield* offer;
     switch (action) {
-      case "update": {
-        if (current._tag !== "Update") return;
-        let { downloadedVersion } = yield* updates.getState;
-        if (downloadedVersion === null) {
-          // The download re-checks first, so it can fetch a newer build than the one offered.
-          const download = yield* updates.download;
-          if (!download.completed) return;
-          downloadedVersion = download.state.downloadedVersion;
-        }
-        if (downloadedVersion === null) return;
-        yield* updates.installPrepared(downloadedVersion);
-        return;
-      }
-      case "reinstall":
-        if (current._tag === "Reinstall") {
-          yield* electronShell.openExternal(`${RELEASES_URL}/tag/v${current.version}`);
-        }
-        return;
       case "releases":
         yield* electronShell.openExternal(RELEASES_URL);
         return;

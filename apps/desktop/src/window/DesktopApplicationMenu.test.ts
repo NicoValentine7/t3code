@@ -62,16 +62,17 @@ const layerElectronApp = Layer.succeed(ElectronApp.ElectronApp, {
 
 interface MenuServices {
   readonly checkResult?: DesktopUpdateCheckResult;
+  readonly response?: number;
   readonly shownMessageBox?: Deferred.Deferred<Electron.MessageBoxOptions>;
 }
 
-const layerElectronDialog = ({ shownMessageBox }: MenuServices) =>
+const layerElectronDialog = ({ shownMessageBox, response }: MenuServices) =>
   Layer.succeed(ElectronDialog.ElectronDialog, {
     pickFolder: () => Effect.succeedNone,
     pickFiles: () => Effect.succeed([]),
     showMessageBox: (options) =>
       (shownMessageBox ? Deferred.succeed(shownMessageBox, options) : Effect.void).pipe(
-        Effect.as({ response: options.cancelId ?? 0, checkboxChecked: false }),
+        Effect.as({ response: response ?? options.cancelId ?? 0, checkboxChecked: false }),
       ),
     showErrorBox: () => Effect.void,
   } satisfies ElectronDialog.ElectronDialog["Service"]);
@@ -163,12 +164,14 @@ const checkForUpdatesFromMacMenu = (state: Partial<DesktopUpdateState>) =>
   Effect.gen(function* () {
     const applicationMenuTemplate =
       yield* Deferred.make<readonly Electron.MenuItemConstructorOptions[]>();
+    const selectedAction = yield* Deferred.make<string>();
     const shownMessageBox = yield* Deferred.make<Electron.MessageBoxOptions>();
     yield* configureMenu(
-      yield* Deferred.make<string>(),
+      selectedAction,
       applicationMenuTemplate,
       { platform: "darwin" },
       {
+        response: 0,
         checkResult: {
           checked: true,
           state: {
@@ -204,6 +207,7 @@ const checkForUpdatesFromMacMenu = (state: Partial<DesktopUpdateState>) =>
     if (Option.isNone(dialog)) {
       throw new Error("Check for Updates... finished without showing any dialog.");
     }
+    assert.equal(yield* Deferred.await(selectedAction), "fork-update-thread");
     return yield* dialog.value;
   });
 

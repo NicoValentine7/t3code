@@ -89,24 +89,9 @@ export function getArm64IntelBuildWarningDescription(
     return resolve(msg("This install is using the correct architecture."));
   }
 
-  const action = resolveDesktopUpdateButtonAction(state);
-  if (action === "download") {
-    return resolve(
-      msg(
-        "This Mac has Apple Silicon, but T3 Code is still running the Intel build under Rosetta. Download the available update to switch to the native Apple Silicon build.",
-      ),
-    );
-  }
-  if (action === "install") {
-    return resolve(
-      msg(
-        "This Mac has Apple Silicon, but T3 Code is still running the Intel build under Rosetta. Restart to install the downloaded Apple Silicon build.",
-      ),
-    );
-  }
   return resolve(
     msg(
-      "This Mac has Apple Silicon, but T3 Code is still running the Intel build under Rosetta. The next app update will replace it with the native Apple Silicon build.",
+      "This Mac is running the Intel build under Rosetta. Open a fork update thread to build the Apple Silicon app.",
     ),
   );
 }
@@ -115,56 +100,19 @@ export function getDesktopUpdateButtonTooltip(
   state: DesktopUpdateState,
   resolve: MessageResolver = m,
 ): string {
-  if (
-    state.notAppliedVersion !== undefined &&
-    (state.status === "available" || state.status === "downloaded") &&
-    getDesktopUpdateDownloadedVersion(state) === state.notAppliedVersion
-  ) {
-    return resolve(
-      msg`Update ${{ version: state.notAppliedVersion }} did not apply. Click to retry.`,
-    );
-  }
-  if (
-    (state.status === "available" || state.status === "error") &&
-    state.errorContext === "download" &&
-    state.availableVersion
-  ) {
-    return resolve(
-      msg`Download failed for ${{ version: state.availableVersion }}. Click to retry.`,
-    );
-  }
-  if (state.status === "available") {
-    return state.availableVersion === null
-      ? resolve(msg("Update available ready to download"))
-      : resolve(msg`Update ${{ version: state.availableVersion }} ready to download`);
+  const action = resolveDesktopUpdateButtonAction(state);
+  if (action !== "none") {
+    const version = action === "download" ? state.availableVersion : state.downloadedVersion;
+    return version
+      ? resolve(msg`Open a fork update thread for ${{ version }}`)
+      : resolve(msg("Open a fork update thread"));
   }
   if (state.status === "downloading") {
     return typeof state.downloadPercent === "number"
       ? resolve(msg`Downloading update (${{ percent: Math.floor(state.downloadPercent) }}%)`)
       : resolve(msg("Downloading update"));
   }
-  if (state.status === "downloaded") {
-    if (state.errorContext === "install" && state.downloadedVersion) {
-      return resolve(
-        msg`Install failed for ${{ version: state.downloadedVersion }}. Click to retry.`,
-      );
-    }
-    const version = state.downloadedVersion ?? state.availableVersion;
-    return version === null
-      ? resolve(msg("Update ready downloaded. Click to restart and install."))
-      : resolve(msg`Update ${{ version }} downloaded. Click to restart and install.`);
-  }
   if (state.status === "error") {
-    if (state.errorContext === "install" && state.downloadedVersion) {
-      return resolve(
-        msg`Install failed for ${{ version: state.downloadedVersion }}. Click to retry.`,
-      );
-    }
-    if (state.downloadedVersion) {
-      return resolve(
-        msg`Update ${{ version: state.downloadedVersion }} downloaded. Click to restart and install.`,
-      );
-    }
     if (state.trackMismatch !== undefined) {
       return resolve(
         desktopTrackMismatchText({
@@ -183,24 +131,6 @@ export function getDesktopUpdateButtonTooltip(
     );
   }
   return resolve(msg("Up to date"));
-}
-
-export function getDesktopUpdateInstallConfirmationMessage(
-  state: Pick<DesktopUpdateState, "availableVersion" | "downloadedVersion">,
-  resolve: MessageResolver = m,
-): string {
-  const version = state.downloadedVersion ?? state.availableVersion;
-  return version
-    ? resolve(
-        msg`Install update ${{ version }} and restart T3 Code?
-
-Any running tasks will be interrupted. Make sure you're ready before continuing.`,
-      )
-    : resolve(
-        msg(
-          "Install update and restart T3 Code?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing.",
-        ),
-      );
 }
 
 export function getDesktopUpdateActionError(result: DesktopUpdateActionResult): string | null {
@@ -236,10 +166,6 @@ export async function installDesktopUpdate(
   } finally {
     unsubscribe();
   }
-}
-
-export function shouldToastDesktopUpdateActionResult(result: DesktopUpdateActionResult): boolean {
-  return getDesktopUpdateActionError(result) !== null;
 }
 
 export function canCheckForUpdate(state: DesktopUpdateState | null): boolean {

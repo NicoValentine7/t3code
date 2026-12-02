@@ -60,6 +60,11 @@ import {
   resolveNotAppliedInstallVersion,
 } from "./updateMachine.ts";
 
+// Only a source rebuild may replace this fork. Upstream binary workflows remain testable in isolation.
+export class AllowBinaryUpdates extends Context.Reference("@t3tools/desktop/AllowBinaryUpdates", {
+  defaultValue: () => false,
+}) {}
+
 const CHANNEL_CHANGE_RETRY_DELAY = Duration.seconds(1);
 const CHANNEL_CHANGE_RETRIES = 30;
 const AUTO_UPDATE_STARTUP_DELAY = "15 seconds";
@@ -387,6 +392,7 @@ function isArm64HostRunningIntelBuild(runtimeInfo: DesktopRuntimeInfo): boolean 
 /** @public */
 export const make = Effect.gen(function* () {
   const config = yield* DesktopConfig.DesktopConfig;
+  const allowBinaryUpdates = yield* AllowBinaryUpdates;
   const pool = yield* DesktopBackendPool.DesktopBackendPool;
   const sshEnvironment = yield* DesktopSshEnvironment.DesktopSshEnvironment;
   const desktopState = yield* DesktopState.DesktopState;
@@ -663,6 +669,15 @@ export const make = Effect.gen(function* () {
   const downloadAvailableUpdate = Effect.fn("desktop.updates.downloadAvailableUpdate")(function* (
     refresh: boolean,
   ) {
+    if (!allowBinaryUpdates) {
+      yield* updateState((current) =>
+        reduceDesktopUpdateStateOnDownloadFailure(
+          current,
+          "Open a fork update thread on this machine.",
+        ),
+      );
+      return { accepted: true, completed: false };
+    }
     const admission = yield* Effect.scoped(
       admitAfterCheck(
         Effect.gen(function* () {
@@ -1025,6 +1040,15 @@ export const make = Effect.gen(function* () {
         state: yield* Ref.get(updateStateRef),
       };
     }
+    if (!allowBinaryUpdates) {
+      const state = yield* Ref.get(updateStateRef);
+      return {
+        accepted: false,
+        completed: false,
+        failed: true,
+        state: { ...state, message: "Open a fork update thread on this machine." },
+      };
+    }
     let installVersion = expectedVersion;
     const retained = yield* Ref.get(updateStateRef);
     const retainedVersion = retained.downloadedVersion;
@@ -1357,7 +1381,10 @@ export const make = Effect.gen(function* () {
       const settings = yield* desktopSettings.get;
       const disabledReason = yield* resolveDisabledReason;
       // A blocked nightly channel still lets the user switch back to stable, so it stays updatable.
-      yield* Ref.set(desktopState.canInstallUpdates, Option.isNone(disabledReason));
+      yield* Ref.set(
+        desktopState.canInstallUpdates,
+        allowBinaryUpdates && Option.isNone(disabledReason),
+      );
       yield* setState(
         yield* baseUpdateState(
           settings.updateChannel,

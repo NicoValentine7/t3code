@@ -41,10 +41,10 @@ describe("desktop update button state", () => {
       canRetry: true,
     };
     expect(resolveDesktopUpdateButtonAction(state)).toBe("download");
-    expect(getDesktopUpdateButtonTooltip(state)).toContain("Click to retry");
+    expect(getDesktopUpdateButtonTooltip(state)).toContain("fork update thread");
   });
 
-  it("shows the download failure after returning to available", () => {
+  it("offers a fork update thread after a download failure", () => {
     const state: DesktopUpdateState = {
       ...baseState,
       status: "available",
@@ -54,13 +54,13 @@ describe("desktop update button state", () => {
       canRetry: true,
     };
     expect(resolveDesktopUpdateButtonAction(state)).toBe("download");
-    expect(getDesktopUpdateButtonTooltip(state)).toBe("Download failed for 1.1.0. Click to retry.");
+    expect(getDesktopUpdateButtonTooltip(state)).toBe("Open a fork update thread for 1.1.0");
     expect(getDesktopUpdateButtonTooltip({ ...state, notAppliedVersion: "1.1.0" })).toBe(
-      "Update 1.1.0 did not apply. Click to retry.",
+      "Open a fork update thread for 1.1.0",
     );
   });
 
-  it("shows the install failure after the desktop returns to downloaded", () => {
+  it("offers a fork update thread after an install failure", () => {
     // reduceDesktopUpdateStateOnInstallFailure: a refused macOS install prompt lands here.
     const state: DesktopUpdateState = {
       ...baseState,
@@ -72,7 +72,7 @@ describe("desktop update button state", () => {
       canRetry: true,
     };
     expect(resolveDesktopUpdateButtonAction(state)).toBe("install");
-    expect(getDesktopUpdateButtonTooltip(state)).toBe("Install failed for 1.1.0. Click to retry.");
+    expect(getDesktopUpdateButtonTooltip(state)).toBe("Open a fork update thread for 1.1.0");
   });
 
   it("reports an install the desktop refuses after accepting it", async () => {

@@ -10,6 +10,8 @@ import type { UpdateEverythingRow } from "./updateEverything.logic";
 const mocks = vi.hoisted(() => {
   const listeners = new Set<() => void>();
   return {
+    launch: vi.fn(),
+    run: vi.fn(),
     version: 0,
     isElectron: true,
     update: null as DesktopUpdateState | null,
@@ -25,6 +27,10 @@ const mocks = vi.hoisted(() => {
     },
   };
 });
+vi.mock("../forkUpdateThread", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../forkUpdateThread")>()),
+  useLaunchForkUpdateThread: () => mocks.launch,
+}));
 vi.mock("../../state/desktopUpdate", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../state/desktopUpdate")>()),
   useDesktopUpdateState: (await import("react")).useSyncExternalStore.bind(
@@ -45,6 +51,7 @@ vi.mock("./useUpdateEverything", async () => {
     useUpdateEverything: () => {
       useSyncExternalStore(mocks.subscribe, () => mocks.version);
       return {
+        run: mocks.run,
         hasUpdates: mocks.hasUpdates,
         summary: "Update everything",
         version: null,
@@ -110,6 +117,40 @@ function publish(update: DesktopUpdateState | null) {
 const releaseNotes = () => document.querySelector('[aria-label="Update release notes"]');
 
 describe("SidebarUpdatePill release notes", () => {
+  it("opens a thread for the detected release", async () => {
+    setup(nightlyUpdate(RELEASE_NOTES));
+    const previous = window.desktopBridge;
+    try {
+      window.desktopBridge = { ...previous } as NonNullable<typeof previous>;
+      await using _screen = await render(<SidebarUpdatePill />);
+      await page.getByRole("button", { name: /Open a fork update thread/ }).click();
+      expect(mocks.launch).toHaveBeenCalledWith(
+        expect.objectContaining({
+          targetVersion: "0.0.50-nightly.2",
+          releaseNotes: RELEASE_NOTES,
+        }),
+      );
+    } finally {
+      if (previous) window.desktopBridge = previous;
+      else delete window.desktopBridge;
+    }
+  });
+
+  it("updates other machines and opens the fork thread without local installer callbacks", async () => {
+    setup(nightlyUpdate(RELEASE_NOTES), {
+      hasUpdates: true,
+      rows: [{ environmentId: null, label: "Remote", app: "server", skipped: null, providers: [] }],
+    });
+    mocks.launch.mockClear();
+    await using screen = await render(<SidebarUpdatePill />);
+    await userEvent.click(screen.getByRole("button", { name: "Update everything" }));
+    await userEvent.click(page.getByRole("button", { name: "Update", exact: true }));
+    expect(mocks.run).toHaveBeenCalledWith({});
+    expect(mocks.launch).toHaveBeenCalledWith(
+      expect.objectContaining({ targetVersion: "0.0.50-nightly.2" }),
+    );
+  });
+
   it("closes when the release notes stop applying", async () => {
     setup(nightlyUpdate(RELEASE_NOTES));
     await using _screen = await render(<SidebarUpdatePill />);

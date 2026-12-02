@@ -2,32 +2,6 @@
   "eb8939d7f18bd058": "Échec du démarrage de T3 Code",
   "eb7a98801da6a8d7": "Ce home T3 n’est pas disponible",
   "0d4569fb5cff90e0": "Recherche d’une version plus récente…",
-  "be924a534cb8ecc5": [
-    "La version ",
-    ["version"],
-    " est disponible. Elle peut contenir un correctif."
-  ],
-  "72dea87608e4858d": ["Mettre à jour vers ", ["version"]],
-  "f5d6ce2d99bfd656": [
-    "Téléchargement de ",
-    ["version"],
-    ". T3 Code redémarrera une fois le téléchargement terminé."
-  ],
-  "0bd4046617777107": [
-    "Téléchargement de ",
-    ["version"],
-    " (",
-    ["percent"],
-    " %). T3 Code redémarrera une fois le téléchargement terminé."
-  ],
-  "bf2b26aeee1552f1": [
-    "La version ",
-    ["version"],
-    " a démarré correctement sur cet ordinateur. Téléchargez-la et installez-la pour y revenir."
-  ],
-  "518893f91e445430": ["Télécharger ", ["version"]],
-  "60372d4553a730fd": "Obtenez une autre version depuis la page des versions.",
-  "c53bda742e62e95f": "Ouvrir les versions",
   "d9798df2bfdb7606": "La politique gérée de votre organisation a empêché T3 Code de démarrer. Envoyez les détails ci-dessous à votre administrateur informatique.",
   "c92718b6fe31d19d": "T3 Code n’a pas pu démarrer",
   "2a1bb6d6e945a5e9": "Copier les détails",
@@ -125,16 +99,10 @@
   "a26766a65f6111e3": "Une nouvelle version de T3 Code est disponible.",
   "e63b9fa18a099b0c": ["T3 Code ", ["version"], " est disponible."],
   "ea99dc48faea2f7d": ["Vous utilisez T3 Code ", ["version"], "."],
-  "716c7a6c7bba40ad": "Télécharger",
   "e821adbeb7085e2f": "Plus tard",
   "6b1b0f96f8c91702": "Téléchargement de la mise à jour",
   "c9d7dc5db1cde9e3": "Une nouvelle version de T3 Code est déjà en cours de téléchargement.",
   "5145d26d268fab9c": ["T3 Code ", ["version"], " est déjà en cours de téléchargement."],
-  "e53efea34895f488": "Mise à jour prête",
-  "5565c71b971fc3dd": "Une nouvelle version de T3 Code est prête à être installée.",
-  "302750b9666e25e9": ["T3 Code ", ["version"], " est prêt à être installé."],
-  "20e91b9d22c2f46f": "T3 Code va redémarrer pour l’installer. Les tâches en cours seront interrompues.",
-  "2a756fa33474e953": "Redémarrer",
   "ff98238d55935e08": "Échec de la recherche de mises à jour",
   "fd5639b545281ae6": "Impossible de rechercher des mises à jour.",
   "e370358afa225f8f": [
@@ -194,5 +162,13 @@
   "699e785bd8e7ccee": "Copier l’adresse e-mail",
   "7b82ecc522028dbb": "Copier l’image",
   "a99041bf11de0677": "Configuration du bureau",
-  "4188ef53a7b02ef1": "Images"
+  "4188ef53a7b02ef1": "Images",
+  "e25c00b549ccab7e": [
+    "La version ",
+    ["version"],
+    " est disponible. Recompilez le fork avec scripts/build-local-fork-mac.sh."
+  ],
+  "d9e8348faa4e2174": "Voir les notes de version",
+  "216ea0638619ec59": "Pour recompiler le fork local, exécutez scripts/build-local-fork-mac.sh dans son dépôt.",
+  "6fcd65ba77aae93a": "Ouvrir le fil de mise à jour"
 }

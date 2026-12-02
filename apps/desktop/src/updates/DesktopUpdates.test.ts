@@ -91,6 +91,28 @@ const nextPublishedState = (emit: () => void) =>
   });
 
 describe("DesktopUpdates", () => {
+  it.effect("detects upstream releases without admitting binary updates in the fork", () => {
+    const harness = makeHarness({ allowBinaryUpdates: false });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        const state = yield* DesktopState.DesktopState;
+        yield* updates.configure;
+        assert.isTrue((yield* updates.check("menu")).checked);
+        const offered = yield* nextPublishedState(() =>
+          harness.emit("update-available", { version: "1.2.0" }),
+        );
+        assert.equal(offered.availableVersion, "1.2.0");
+        assert.isFalse(yield* Ref.get(state.canInstallUpdates));
+        assert.isFalse((yield* updates.download).completed);
+        assert.isFalse((yield* updates.install).accepted);
+        assert.isFalse((yield* updates.installPrepared("1.2.0")).accepted);
+        assert.equal(harness.downloadCount(), 0);
+        assert.equal(harness.quitAndInstalls(), 0);
+      }),
+    ).pipe(Effect.provide(harness.layer));
+  });
+
   it.effect("updates Linux .deb installs and leaves other non-AppImage installs off", () =>
     Effect.gen(function* () {
       const linuxState = (packageType: string | undefined) =>
