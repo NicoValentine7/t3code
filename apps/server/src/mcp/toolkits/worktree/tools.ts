@@ -6,6 +6,8 @@ import {
   VcsListRefsResult,
   WorktreeMcpHandoffInput,
   WorktreeMcpHandoffResult,
+  WorktreeMcpMoveProjectInput,
+  WorktreeMcpMoveProjectResult,
   WorktreeMcpStatusResult,
   ThreadId,
 } from "@t3tools/contracts";
@@ -35,6 +37,22 @@ const WorktreeHandoffTool = Tool.make("t3_worktree_handoff", {
   dependencies,
 })
   .annotate(Tool.Title, "Hand off thread to a git worktree")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+const ThreadMoveProjectTool = Tool.make("t3_thread_move_project", {
+  description:
+    "Move THIS thread to another registered project. Supply projectId or projectQuery. Creates a new worktree by default in Git projects. Set useWorktree to false to use the project root. Call last in your turn: moving ends the live session. Pass continuationPrompt to resume in the destination next turn.",
+  parameters: WorktreeMcpMoveProjectInput,
+  success: WorktreeMcpMoveProjectResult,
+  failure: WorktreeToolFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Move thread to a project")
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, true)
   .annotate(Tool.Idempotent, false)
@@ -86,6 +104,7 @@ const WorktreeListTool = Tool.make("t3_worktree_list", {
   .annotate(Tool.Destructive, false);
 export const WorktreeToolkit = Toolkit.make(
   WorktreeHandoffTool,
+  ThreadMoveProjectTool,
   WorktreeStatusTool,
   WorktreeListTool,
 );

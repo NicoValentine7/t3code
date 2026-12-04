@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { GitRefName, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { GitRefName, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 /** Uses the managed worktree folder; handoff detaches the provider, ending this turn and resuming there next run. */
 export const WorktreeMcpHandoffInput = Schema.Struct({
@@ -73,6 +73,48 @@ export const WorktreeMcpHandoffResult = Schema.Struct({
   note: Schema.String,
 });
 export type WorktreeMcpHandoffResult = typeof WorktreeMcpHandoffResult.Type;
+
+export const WorktreeMcpMoveProjectInput = Schema.Struct({
+  projectId: Schema.optional(ProjectId.annotate({ description: "Exact registered project ID." })),
+  projectQuery: Schema.optional(
+    TrimmedNonEmptyString.annotate({
+      description:
+        "Case-insensitive exact project title, repository name or display name, or workspace folder name. Used when projectId is omitted.",
+    }),
+  ),
+  useWorktree: Schema.optional(
+    Schema.Boolean.annotate({
+      description: "Default: true for Git projects. False: use the project root.",
+    }),
+  ),
+  branch: Schema.optional(
+    GitRefName.annotate({ description: "New worktree branch. Omit to generate one." }),
+  ),
+  baseRef: WorktreeMcpHandoffInput.fields.baseRef,
+  startFromOrigin: Schema.optional(
+    Schema.Boolean.annotate({
+      description:
+        "Fetch and start from the remote ref when available. Default: the destination project's setting.",
+    }),
+  ),
+  continuationPrompt: Schema.optional(
+    TrimmedNonEmptyString.check(Schema.isMaxLength(120_000)).annotate({
+      description: "Work to resume in the destination next turn. Omitted: thread waits.",
+    }),
+  ),
+});
+export type WorktreeMcpMoveProjectInput = typeof WorktreeMcpMoveProjectInput.Type;
+
+export const WorktreeMcpMoveProjectResult = Schema.Struct({
+  projectId: ProjectId,
+  projectTitle: TrimmedNonEmptyString,
+  workspaceRoot: TrimmedNonEmptyString,
+  worktreePath: Schema.NullOr(TrimmedNonEmptyString),
+  branch: Schema.NullOr(GitRefName),
+  continuation: WorktreeMcpContinuationStatus,
+  note: Schema.String,
+});
+export type WorktreeMcpMoveProjectResult = typeof WorktreeMcpMoveProjectResult.Type;
 
 export const WorktreeMcpStatusResult = Schema.Struct({
   attached: Schema.Boolean,

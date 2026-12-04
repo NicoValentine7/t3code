@@ -7,12 +7,15 @@ import { assert, it } from "@effect/vitest";
 import {
   EnvironmentId,
   type ManagedPolicySummary,
+  type OrchestrationV2ServerCommand,
   type Project,
+  ProjectId,
   type ProviderInteractionMode,
   ProviderInstanceId,
   type RuntimeMode,
   ThreadId,
   type WorktreeMcpHandoffResult,
+  type WorktreeMcpMoveProjectResult,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -43,6 +46,7 @@ import * as WorktreeHandlers from "./handlers.ts";
 import { WorktreeToolkit } from "./tools.ts";
 
 const threadId = ThreadId.make("thread:handoff");
+const destinationProjectId = ProjectId.make("project:move-destination");
 
 interface Modes {
   readonly runtimeMode: RuntimeMode;
@@ -77,6 +81,10 @@ const handoffFrom = <A, E>(
       never,
       HandoffServices
     >;
+    readonly moveProject: (
+      useWorktree: boolean,
+    ) => Effect.Effect<WorktreeMcpMoveProjectResult, never, HandoffServices>;
+    readonly commands: ReadonlyArray<OrchestrationV2ServerCommand>;
     readonly writeLayout: Effect.Effect<void>;
     readonly layoutRan: Effect.Effect<boolean>;
     readonly setupScriptRuns: ReadonlyArray<string>;
@@ -98,6 +106,7 @@ const handoffFrom = <A, E>(
   };
   const shell = () => ({ ...McpToolAccessTestkit.liveThreadShell(threadId, modes), projectId });
   const setupScriptRuns: Array<string> = [];
+  const commands: Array<OrchestrationV2ServerCommand> = [];
   const git = GitVcsDriver.layer.pipe(
     Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-" })),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -108,16 +117,25 @@ const handoffFrom = <A, E>(
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           getThreadRecords: () =>
             Effect.succeed(McpToolAccessTestkit.idleThreadProjection(shell())),
-          dispatch: () => Effect.succeed({ sequence: 1, storedEvents: [] }),
+          dispatch: (command) =>
+            Effect.sync(() => {
+              commands.push(command);
+              return { sequence: 1, storedEvents: [] };
+            }),
+          assertProviderInstanceEnabled: () => Effect.void,
         }),
         Layer.mock(ProjectService.ProjectService)({
-          getById: () =>
+          getById: (id) =>
             Effect.succeedSome({
-              id: projectId,
+              id,
               title: "Project",
               workspaceRoot: state.workspaceRoot,
               scripts: [],
-            } as unknown as Project),
+              defaultModelSelection: null,
+              createdAt: "2026-01-01T00:00:00.000Z",
+              updatedAt: "2026-01-01T00:00:00.000Z",
+              deletedAt: null,
+            } satisfies Project),
         }),
         Layer.unwrap(
           Effect.gen(function* () {
@@ -189,6 +207,10 @@ const handoffFrom = <A, E>(
     yield* fileSystem.writeFileString(path.join(project, "README.md"), "project\n");
     yield* run(project, "add", ".");
     yield* run(project, "commit", "-m", "initial");
+    yield* fileSystem.writeFileString(
+      path.join(project, "AGENTS.md"),
+      "Local project instructions.\n",
+    );
     state.workspaceRoot = project;
     const marker = path.join(tmp, "ran");
 
@@ -207,6 +229,22 @@ const handoffFrom = <A, E>(
           ),
           Effect.orDie,
         ),
+      moveProject: (useWorktree) =>
+        toolkit
+          .handle("t3_thread_move_project", {
+            projectId: destinationProjectId,
+            useWorktree,
+            branch: "moved-project",
+            startFromOrigin: false,
+            continuationPrompt: "Continue in the destination.",
+          })
+          .pipe(
+            Stream.unwrap,
+            Stream.runCollect,
+            Effect.map((results) => results.at(-1)?.result as WorktreeMcpMoveProjectResult),
+            Effect.orDie,
+          ),
+      commands,
       writeLayout: fileSystem
         .writeFileString(
           path.join(project, "t3.json"),
@@ -339,4 +377,40 @@ it.live("t3_worktree_handoff neither runs nor approves a layout command nobody a
         assert.isFalse(yield* layoutRan);
       }),
   ),
+);
+
+it.live.each([false, true])(
+  "t3_thread_move_project through the caller toolkit (useWorktree: %s)",
+  (useWorktree) =>
+    handoffFrom(
+      { runtimeMode: "full-access", interactionMode: "default" },
+      ({ moveProject, commands }) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const result = yield* moveProject(useWorktree);
+          assert.equal(result.projectId, destinationProjectId);
+          assert.equal(result.branch, useWorktree ? "moved-project" : null);
+          if (useWorktree) {
+            assert.isNotNull(result.worktreePath);
+            assert.equal(yield* fs.readFileString(`${result.worktreePath}/README.md`), "project\n");
+            assert.equal(
+              yield* fs.readFileString(`${result.worktreePath}/AGENTS.md`),
+              "Local project instructions.\n",
+            );
+          } else {
+            assert.isNull(result.worktreePath);
+          }
+          assert.deepEqual(result.continuation, { status: "scheduled", delivery: "queued" });
+          assert.lengthOf(commands, 1);
+          assert.include(commands[0], {
+            type: "thread.workspace.move",
+            threadId,
+            expectedProjectId: projectId,
+            projectId: destinationProjectId,
+            allowDuringActiveTurn: true,
+            worktreePath: result.worktreePath,
+            branch: result.branch,
+          });
+        }),
+    ),
 );

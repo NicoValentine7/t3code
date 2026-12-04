@@ -39,6 +39,13 @@ const handlers = {
         .pipe(Effect.mapError(unavailable));
     }),
   ),
+  t3_thread_move_project: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const service = yield* WorktreeMcpService.WorktreeMcpService;
+      return yield* service.moveProject(scope, input);
+    }),
+  ),
   t3_worktree_handoff: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;

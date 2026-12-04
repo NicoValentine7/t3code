@@ -13688,6 +13688,121 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
     }).pipe(Effect.scoped),
   );
 
+  it.effect.each(["root", "worktree"] as const)(
+    "moves an active caller and commits its continuation to the destination %s",
+    (mode) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const projects = yield* ProjectService.ProjectService;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const destination = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-move-active-",
+        });
+        const worktreePath =
+          mode === "worktree"
+            ? yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-move-active-worktree-" })
+            : null;
+        const branch = mode === "worktree" ? "t3/move-active" : null;
+        const projectId = ProjectId.make(`move-active-destination:${mode}`);
+        yield* projects.create({
+          commandId: CommandId.make(`${projectId}:create`),
+          projectId,
+          title: "Destination",
+          workspaceRoot: destination,
+        });
+        const { folder, createThread } = yield* setup(`move-active-${mode}`);
+        const threadId = yield* createThread("main", folder);
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${threadId}:start`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:start`),
+          text: "Start in the scratch folder.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const live = yield* orchestrator.getThreadProjection(threadId);
+        const currentRun = live.runs[0]!;
+        assert.equal(currentRun.status, "starting");
+
+        const now = yield* DateTime.now;
+        const providerSessionId = ProviderSessionId.make(`${threadId}:session`);
+        yield* eventSink.write({
+          commandId: CommandId.make(`${threadId}:attach`),
+          events: [
+            {
+              id: EventId.make(`${threadId}:attach`),
+              type: "provider-session.attached",
+              threadId,
+              driver,
+              occurredAt: now,
+              payload: {
+                id: providerSessionId,
+                driver,
+                providerInstanceId: modelSelection.instanceId,
+                status: "ready",
+                cwd: folder,
+                model: modelSelection.model,
+                capabilities: CodexProviderCapabilitiesV2,
+                createdAt: now,
+                updatedAt: now,
+                lastError: null,
+              },
+            },
+          ],
+        });
+
+        const move = {
+          type: "thread.workspace.move",
+          threadId,
+          expectedProjectId: SCRATCH_PROJECT_ID,
+          expectedWorktreePath: folder,
+          projectId,
+          worktreePath,
+          branch,
+        } as const;
+        const refusal = yield* orchestrator
+          .dispatch({
+            ...move,
+            commandId: CommandId.make(`${threadId}:move-without-opt-in`),
+          })
+          .pipe(Effect.flip);
+        assert.instanceOf(refusal, Orchestrator.OrchestratorDispatchError);
+        assert.match(String(refusal.cause), /Finish or stop/);
+
+        const continuation = {
+          messageId: MessageId.make(`${threadId}:continuation`),
+          text: "Continue in the destination.",
+        };
+        const result = yield* orchestrator.dispatch({
+          ...move,
+          commandId: CommandId.make(`${threadId}:move`),
+          allowDuringActiveTurn: true,
+          continuation,
+        });
+        const after = yield* orchestrator.getThreadProjection(threadId);
+        assert.include(after.thread, { id: threadId, projectId, worktreePath, branch });
+        assert.isTrue(
+          result.storedEvents.some(
+            ({ event }) =>
+              event.type === "provider-session.detached" &&
+              event.payload.providerSessionId === providerSessionId,
+          ),
+        );
+        assert.equal(
+          after.messages.find((message) => message.id === continuation.messageId)?.text,
+          continuation.text,
+        );
+        assert.equal(
+          after.runs.find((run) => run.userMessageId === continuation.messageId)?.status,
+          "queued",
+        );
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("repairing a missing project folder detaches the project's idle sessions", () =>
     Effect.gen(function* () {
       const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;

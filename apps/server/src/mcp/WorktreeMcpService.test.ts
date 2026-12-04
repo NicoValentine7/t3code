@@ -63,6 +63,7 @@ interface ThreadFixture {
   readonly worktreePath?: string | null;
   readonly archivedAt?: string | null;
   readonly deletedAt?: string | null;
+  readonly lineage?: OrchestrationV2ThreadProjection["thread"]["lineage"];
 }
 
 const makeProjection = (overrides: ThreadFixture = {}): OrchestrationV2ThreadProjection =>
@@ -75,6 +76,8 @@ const makeProjection = (overrides: ThreadFixture = {}): OrchestrationV2ThreadPro
       interactionMode: "default",
       branch: null,
       worktreePath: null,
+      lineage: {},
+      modelSelection: { instanceId: ProviderInstanceId.make("claudeAgent"), model: "test-model" },
       archivedAt: null,
       deletedAt: null,
       ...overrides,
@@ -92,7 +95,25 @@ const project: Project = {
   deletedAt: null,
 } as Project;
 
+const destination = {
+  ...project,
+  id: ProjectId.make("project-destination"),
+  title: "Destination project",
+  workspaceRoot: "/repo/destination-folder",
+  repositoryIdentity: {
+    canonicalKey: "git:example.test/owner/destination",
+    locator: {
+      source: "git-remote",
+      remoteName: "origin",
+      remoteUrl: "https://example.test/owner/destination",
+    },
+    displayName: "Owner/Destination",
+    name: "destination",
+  },
+} satisfies Project;
+
 interface HarnessOptions {
+  readonly projectPages?: ReadonlyArray<ReadonlyArray<Project>>;
   readonly git?: Partial<GitWorkflowService.GitWorkflowService["Service"]>;
   readonly thread?: ThreadFixture | null;
   readonly threadReadError?: "projection" | "dispatch";
@@ -185,9 +206,9 @@ const makeHarness = (options: HarnessOptions = {}) => {
     options.projectReadFails
       ? (Effect.fail("simulated project read failure") as never)
       : Effect.succeed(
-          id === projectId && options.projectMissing !== true
-            ? Option.some(project)
-            : Option.none(),
+          options.projectMissing
+            ? Option.none()
+            : Option.fromNullishOr([project, destination].find((project) => project.id === id)),
         ),
   );
   const removeWorktree = vi.fn((_: unknown) =>
@@ -284,9 +305,17 @@ const makeHarness = (options: HarnessOptions = {}) => {
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           dispatch,
           getThreadRecords,
+          assertProviderInstanceEnabled: () => Effect.void,
         } satisfies Partial<ThreadManagementService.ThreadManagementService["Service"]>),
         Layer.mock(ProjectService.ProjectService)({
           getById,
+          listPage: ({ cursor }) => {
+            const pages = options.projectPages ?? [[project, destination]];
+            return Effect.succeed({
+              projects: pages[cursor] ?? [],
+              nextCursor: cursor + 1 < pages.length ? cursor + 1 : null,
+            });
+          },
         } satisfies Partial<ProjectService.ProjectService["Service"]>),
         ServerSettings.layerTest({
           newWorktreesStartFromOrigin: options.newWorktreesStartFromOrigin ?? false,
@@ -384,6 +413,168 @@ const runStatus = (harness: ReturnType<typeof makeHarness>) =>
   }).pipe(Effect.provide(harness.layer));
 
 const decodeHandoffInput = Schema.decodeUnknownEffect(WorktreeMcpHandoffInput);
+
+const runMove = (
+  harness: ReturnType<typeof makeHarness>,
+  input: Parameters<WorktreeMcpService.WorktreeMcpService["Service"]["moveProject"]>[1],
+) =>
+  resolveService(harness).pipe(
+    Effect.flatMap((service) => service.moveProject(harness.scope, input)),
+  );
+
+describe("t3_thread_move_project", () => {
+  it.effect.each(["DESTINATION PROJECT", "owner/destination", "Destination", "destination-folder"])(
+    "matches project alias %s case-insensitively",
+    (projectQuery) =>
+      Effect.gen(function* () {
+        const harness = makeHarness({ notARepo: true });
+        const result = yield* runMove(harness, {
+          projectQuery,
+          continuationPrompt: "Resume here.",
+        });
+        expect(result).toMatchObject({
+          projectId: destination.id,
+          projectTitle: destination.title,
+          workspaceRoot: destination.workspaceRoot,
+          worktreePath: null,
+          branch: null,
+          continuation: { status: "scheduled", delivery: "queued" },
+        });
+        expect(harness.createWorktree).not.toHaveBeenCalled();
+        expect(harness.dispatch).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({
+            type: "thread.workspace.move",
+            threadId,
+            expectedProjectId: projectId,
+            expectedWorktreePath: null,
+            projectId: destination.id,
+            branch: null,
+            worktreePath: null,
+            allowDuringActiveTurn: true,
+            continuation: expect.objectContaining({ text: "Resume here." }),
+          }),
+        );
+      }),
+  );
+
+  it.effect("creates a worktree by default in a Git project and uses its remote base setting", () =>
+    Effect.gen(function* () {
+      const oldPath = "/worktrees/source";
+      const harness = makeHarness({
+        thread: { worktreePath: oldPath },
+        newWorktreesStartFromOrigin: true,
+      });
+      const result = yield* runMove(harness, { projectId: destination.id, baseRef: "dev" });
+      expect(result.branch).toMatch(/^t3\/[0-9a-f-]+$/);
+      expect(harness.createWorktree).toHaveBeenCalledExactlyOnceWith({
+        cwd: destination.workspaceRoot,
+        refName: "abc123",
+        newRefName: result.branch,
+        baseRefName: "refs/remotes/origin/dev",
+        path: null,
+      });
+      expect(harness.dispatch).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          expectedProjectId: projectId,
+          expectedWorktreePath: oldPath,
+          projectId: destination.id,
+          worktreePath: result.worktreePath,
+          branch: result.branch,
+        }),
+      );
+      expect(result.continuation).toEqual({ status: "skipped" });
+    }),
+  );
+
+  it.effect("reports all ambiguous results across pages and ignores unavailable projects", () =>
+    Effect.gen(function* () {
+      const other = { ...project, title: "Destination project" };
+      const archived = {
+        ...destination,
+        id: ProjectId.make("archived"),
+        archivedAt: project.createdAt,
+      };
+      const deleted = {
+        ...destination,
+        id: ProjectId.make("deleted"),
+        deletedAt: project.createdAt,
+      };
+      const harness = makeHarness({
+        projectPages: [
+          [other, archived],
+          [deleted, destination],
+        ],
+      });
+      const error = yield* runMove(harness, { projectQuery: destination.title }).pipe(Effect.flip);
+      expect(error).toMatchObject({ code: "invalid_request" });
+      expect(error.message).toContain(`'${other.title}' (${other.id})`);
+      expect(error.message).toContain(`'${destination.title}' (${destination.id})`);
+      expect(error.message).not.toMatch(/archived|deleted/);
+      expect(harness.dispatch).not.toHaveBeenCalled();
+    }),
+  );
+
+  it.effect("fails clearly for missing selectors and unknown projects", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness();
+      const missing = yield* runMove(harness, {}).pipe(Effect.flip);
+      expect(missing).toMatchObject({
+        code: "invalid_request",
+        message: "Supply projectId or projectQuery.",
+      });
+      const unknown = yield* runMove(harness, { projectQuery: "Unknown project" }).pipe(
+        Effect.flip,
+      );
+      expect(unknown).toMatchObject({
+        code: "project_not_found",
+        message: "No registered project matches 'Unknown project'.",
+      });
+      expect(harness.dispatch).not.toHaveBeenCalled();
+    }),
+  );
+
+  it.effect("refuses archived and subagent threads before creating a destination worktree", () =>
+    Effect.gen(function* () {
+      for (const thread of [
+        { archivedAt: project.createdAt },
+        {
+          lineage: {
+            parentThreadId: threadId,
+            rootThreadId: threadId,
+            relationshipToParent: "subagent" as const,
+          },
+        },
+      ]) {
+        const harness = makeHarness({ thread });
+        const error = yield* runMove(harness, { projectId: destination.id }).pipe(Effect.flip);
+        expect(error).toMatchObject({ code: "invalid_request" });
+        expect(harness.createWorktree).not.toHaveBeenCalled();
+        expect(harness.dispatch).not.toHaveBeenCalled();
+      }
+    }),
+  );
+
+  it.effect("removes a newly created worktree and branch when the move fails", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness({ dispatchFails: true });
+      const branch = "feature/move";
+      const error = yield* runMove(harness, { projectId: destination.id, branch }).pipe(
+        Effect.flip,
+      );
+      expect(error).toMatchObject({ code: "operation_failed" });
+      expect(harness.removeWorktree).toHaveBeenCalledExactlyOnceWith({
+        cwd: destination.workspaceRoot,
+        path: `/worktrees/project/${branch}`,
+        force: true,
+      });
+      expect(harness.deleteLocalBranch).toHaveBeenCalledExactlyOnceWith({
+        cwd: destination.workspaceRoot,
+        refName: branch,
+        force: true,
+      });
+    }),
+  );
+});
 
 describe("t3_worktree_handoff", () => {
   // regression: #22971 a separate send let the detach settle the run before its follow-up existed
