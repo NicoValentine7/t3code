@@ -29,11 +29,15 @@ for entry in 'provider: github' 'owner: pingdotgg' 'repo: t3code'; do
 done
 
 # Rebrand local personal fork bundle as "T3 Zen" with its custom icon.
+# Keep CFBundleName untouched: Electron resolves "<CFBundleName> Helper.app" in
+# Contents/Frameworks at startup and aborts with "Unable to find helper app"
+# when it does not match the bundled helper names.
 plist="$built_app/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName T3 Zen" "$plist" 2>/dev/null \
   || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string T3 Zen" "$plist"
-/usr/libexec/PlistBuddy -c "Set :CFBundleName T3 Zen" "$plist" 2>/dev/null \
-  || /usr/libexec/PlistBuddy -c "Add :CFBundleName string T3 Zen" "$plist"
+bundle_name=$(/usr/libexec/PlistBuddy -c "Print :CFBundleName" "$plist")
+[[ -d "$built_app/Contents/Frameworks/$bundle_name Helper.app" ]] \
+  || { echo "Missing helper for CFBundleName '$bundle_name' in $built_app" >&2; exit 1; }
 /usr/libexec/PlistBuddy -c "Delete :CFBundleIconName" "$plist" 2>/dev/null || true
 /usr/libexec/PlistBuddy -c "Set :CFBundleIconFile icon.icns" "$plist" 2>/dev/null \
   || /usr/libexec/PlistBuddy -c "Add :CFBundleIconFile string icon.icns" "$plist"
@@ -42,7 +46,10 @@ if [[ -f "$PWD/assets/fork/t3-zen.icns" ]]; then
   [[ -f "$built_app/Contents/Resources/electron.icns" ]] && cp "$PWD/assets/fork/t3-zen.icns" "$built_app/Contents/Resources/electron.icns"
   rm -f "$built_app/Contents/Resources/Assets.car"
 fi
-codesign --force --deep --sign - "$built_app" >/dev/null 2>&1 || true
+codesign --force --deep --sign - "$built_app" >/dev/null 2>&1 \
+  || { echo "Failed to re-sign $built_app" >&2; exit 1; }
+codesign --verify --deep --strict "$built_app" \
+  || { echo "Signature check failed for $built_app" >&2; exit 1; }
 
 # Clean up older temporary fork build directories and stale updater cache.
 for old in "$PWD"/release/local-fork.*; do
