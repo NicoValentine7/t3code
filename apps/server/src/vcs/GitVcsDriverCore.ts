@@ -6641,6 +6641,118 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
   });
 
+  const carryLocalAgentInstructions = Effect.fn("carryLocalAgentInstructions")(function* (
+    cwd: string,
+    worktreePath: string,
+  ) {
+    const operation = "GitVcsDriver.createWorktree.carryLocalAgentInstructions";
+    const commonDir = yield* readGitCommonDir(cwd);
+    if (commonDir === null || path.basename(commonDir) !== ".git") return;
+
+    const sourceRoot = yield* fileSystem.realPath(path.dirname(commonDir));
+    const destinationRoot = yield* fileSystem.realPath(worktreePath);
+    if (path.relative(sourceRoot, destinationRoot) === "") return;
+
+    const statSource = (entry: string) =>
+      fileSystem
+        .stat(path.join(sourceRoot, entry))
+        .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)));
+    const statDestination = (entry: string) =>
+      fileSystem
+        .lstat(path.join(destinationRoot, entry))
+        .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)));
+    const link = (entry: string) =>
+      fileSystem.symlink(path.join(sourceRoot, entry), path.join(destinationRoot, entry));
+
+    const candidates = yield* Effect.filter(
+      ["AGENTS.md", "CLAUDE.md", ".claude"],
+      (entry) =>
+        statSource(entry).pipe(
+          Effect.map((info) => info?.type === (entry === ".claude" ? "Directory" : "File")),
+        ),
+      { concurrency: "unbounded" },
+    );
+    if (candidates.length === 0) return;
+
+    // The primary repository itself can be bare even when cwd is one of its linked checkouts.
+    const bare = yield* runGitStdout(operation, sourceRoot, [
+      "--git-dir",
+      commonDir,
+      "rev-parse",
+      "--is-bare-repository",
+    ]);
+    if (bare.trim() !== "false") return;
+
+    const ignoreCase =
+      (yield* runGitStdout(operation, sourceRoot, [
+        "config",
+        "--type=bool",
+        "--default=false",
+        "--get",
+        "core.ignorecase",
+      ])).trim() === "true";
+    const trackedPathKey = (entry: string) => (ignoreCase ? entry.toLowerCase() : entry);
+
+    // Include both indexes: a path might be tracked in the primary checkout or absent on disk
+    // because the new worktree uses sparse checkout.
+    const indexes = yield* Effect.forEach(
+      [sourceRoot, destinationRoot],
+      (root) =>
+        executeGit(
+          operation,
+          root,
+          [
+            ...(ignoreCase ? ["--icase-pathspecs"] : []),
+            "ls-files",
+            "--cached",
+            "-z",
+            "--",
+            ...candidates,
+          ],
+          {
+            timeoutMs: 5_000,
+          },
+        ),
+      { concurrency: "unbounded" },
+    );
+    const tracked = new Set(
+      indexes
+        .flatMap(splitNullSeparatedGitStdoutPaths)
+        .map((entry) => trackedPathKey(entry.split("/").slice(0, 2).join("/"))),
+    );
+    for (const entry of candidates) {
+      if (
+        entry !== ".claude" &&
+        !tracked.has(trackedPathKey(entry)) &&
+        !(yield* statDestination(entry))
+      ) {
+        yield* link(entry);
+      }
+    }
+
+    if (!candidates.includes(".claude") || tracked.has(".claude")) return;
+    const destinationClaude = yield* statDestination(".claude");
+    if (destinationClaude && destinationClaude.type !== "Directory") return;
+
+    // Keep `.claude` as a real directory so directory-only gitignore rules like `.claude/` still match.
+    let destinationExists = destinationClaude !== null;
+    for (const child of yield* fileSystem.readDirectory(path.join(sourceRoot, ".claude"))) {
+      const entry = `.claude/${child}`;
+      if (
+        tracked.has(trackedPathKey(entry)) ||
+        (yield* statDestination(entry)) ||
+        !(yield* statSource(entry))
+      ) {
+        continue;
+      }
+      if (!destinationExists) {
+        yield* fileSystem.makeDirectory(path.join(destinationRoot, ".claude"));
+        destinationExists = true;
+      }
+      yield* link(entry);
+    }
+  });
+
   const createWorktree: GitVcsDriver.GitVcsDriver["Service"]["createWorktree"] = Effect.fn(
     "createWorktree",
   )(function* (input, options) {
@@ -7027,6 +7139,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }),
       );
     }
+
+    yield* carryLocalAgentInstructions(input.cwd, worktreePath).pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("could not carry local agent instructions into the worktree", {
+          worktreePath,
+          cause,
+        }),
+      ),
+    );
 
     // Before the worktree is returned: a refresh holds index.lock, so running it in the
     // background would race the setup script's and the agent's own git commands.

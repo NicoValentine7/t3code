@@ -581,7 +581,10 @@ it.effect.each([
         const metadataQueries = spawnedArgs.filter((args) => args.includes("--git-common-dir"));
         assert.deepStrictEqual(
           metadataQueries,
-          Array.from({ length: 2 }, () => ["rev-parse", "--git-common-dir"]),
+          Array.from({ length: hookExitCode === 0 ? 3 : 2 }, () => [
+            "rev-parse",
+            "--git-common-dir",
+          ]),
         );
         assert.isFalse(spawnedArgs.some((args) => args.includes("symbolic-ref")));
         invalidationFailure = "none";
@@ -695,7 +698,7 @@ it.effect.each(["branch", "detached", "nested", "aliased-root", "aliased-nested"
           return;
         }
         assert.isTrue(Result.isSuccess(created));
-        assert.equal(spawnedArgs.filter((args) => args.includes("--git-common-dir")).length, 2);
+        assert.equal(spawnedArgs.filter((args) => args.includes("--git-common-dir")).length, 3);
         assert.isFalse(spawnedArgs.some((args) => args.includes("--show-toplevel")));
         assert.isFalse(spawnedArgs.some((args) => args.includes("symbolic-ref")));
         spawnedArgs.length = 0;
@@ -759,7 +762,7 @@ it.effect.each(["bare", "unborn"] as const)(
         }
         assert.equal(
           spawnedArgs.filter((args) => args.includes("--git-common-dir")).length,
-          state === "bare" ? 2 : 1,
+          state === "bare" ? 3 : 1,
         );
         assert.isFalse(spawnedArgs.some((args) => args[0] === "symbolic-ref"));
         spawnedArgs.length = 0;
@@ -7576,6 +7579,175 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
   });
 
   describe("worktree operations", () => {
+    it.effect.skipIf(!symlinksSupported)(
+      "carries local agent instructions from the primary checkout when creating from a linked worktree",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
+          const fs = yield* FileSystem.FileSystem;
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          const worktrees = yield* makeTmpDir("git-worktrees-");
+          const linkedPath = NodePath.join(worktrees, "linked");
+          const worktreePath = NodePath.join(worktrees, "created");
+
+          yield* writeTextFile(cwd, ".git/info/exclude", "/AGENTS.md\n/CLAUDE.md\n/.claude/\n");
+          yield* writeTextFile(cwd, "AGENTS.md", "local instructions\n");
+          yield* fs.symlink("AGENTS.md", NodePath.join(cwd, "CLAUDE.md"));
+          yield* writeTextFile(cwd, ".claude/references/note.md", "local reference\n");
+          yield* git(cwd, ["worktree", "add", "--detach", linkedPath, initialBranch]);
+
+          yield* driver.createWorktree({
+            cwd: linkedPath,
+            path: worktreePath,
+            refName: initialBranch,
+            newRefName: "local-instructions",
+          });
+
+          for (const file of ["AGENTS.md", "CLAUDE.md"]) {
+            const destination = NodePath.join(worktreePath, file);
+            assert.equal((yield* fs.lstat(destination)).type, "SymbolicLink");
+            assert.equal(yield* fs.readFileString(destination), "local instructions\n");
+          }
+          assert.equal((yield* fs.lstat(NodePath.join(worktreePath, ".claude"))).type, "Directory");
+          assert.equal(
+            (yield* fs.lstat(NodePath.join(worktreePath, ".claude/references"))).type,
+            "SymbolicLink",
+          );
+          assert.equal(
+            yield* fs.readFileString(NodePath.join(worktreePath, ".claude/references/note.md")),
+            "local reference\n",
+          );
+          assert.equal(yield* git(worktreePath, ["status", "--porcelain"]), "");
+        }),
+    );
+
+    it.effect.each([
+      { trackedInDestination: true, lowerCase: false },
+      { trackedInDestination: false, lowerCase: false },
+      { trackedInDestination: false, lowerCase: true },
+    ])(
+      "does not carry tracked local agent instructions (destination tracks them: $trackedInDestination, lowercase: $lowerCase)",
+      ({ trackedInDestination, lowerCase }) =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
+          const fs = yield* FileSystem.FileSystem;
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          const worktreePath = NodePath.join(yield* makeTmpDir("git-worktrees-"), "created");
+
+          yield* git(cwd, ["checkout", "-b", "tracked-instructions"]);
+          const instructions = ["AGENTS.md", "CLAUDE.md"];
+          const trackedPaths = lowerCase
+            ? instructions.map((file) => file.toLowerCase())
+            : instructions;
+          for (const file of trackedPaths) {
+            yield* writeTextFile(cwd, file, `tracked ${file}\n`);
+          }
+          yield* git(cwd, ["add", "--", ...trackedPaths]);
+          yield* git(cwd, ["commit", "-m", "Track instructions"]);
+
+          yield* driver.createWorktree({
+            cwd,
+            path: worktreePath,
+            refName: trackedInDestination ? "tracked-instructions" : initialBranch,
+            newRefName: "tracked-instructions-copy",
+          });
+
+          for (const file of instructions) {
+            const destination = NodePath.join(worktreePath, file);
+            if (trackedInDestination) {
+              assert.equal((yield* fs.lstat(destination)).type, "File");
+              assert.equal(yield* fs.readFileString(destination), `tracked ${file}\n`);
+            } else {
+              assert.isFalse(yield* fs.exists(destination));
+            }
+          }
+          assert.equal(yield* git(worktreePath, ["status", "--porcelain"]), "");
+        }),
+    );
+
+    it.effect.skipIf(!symlinksSupported)(
+      "carries only untracked local agent instructions from a mixed .claude directory",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
+          const fs = yield* FileSystem.FileSystem;
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          const worktrees = yield* makeTmpDir("git-worktrees-");
+
+          yield* git(cwd, ["checkout", "-b", "mixed-instructions"]);
+          yield* writeTextFile(cwd, ".claude/settings.json", "{}\n");
+          yield* writeTextFile(cwd, ".claude/tracked-dir/note.md", "tracked reference\n");
+          yield* git(cwd, ["add", "--", ".claude"]);
+          yield* git(cwd, ["commit", "-m", "Track shared Claude files"]);
+          yield* writeTextFile(cwd, ".git/info/exclude", "/.claude/references\n");
+          yield* writeTextFile(cwd, ".claude/references/note.md", "local reference\n");
+          yield* fs.symlink("missing.json", NodePath.join(cwd, ".claude/settings.local.json"));
+
+          for (const trackedInDestination of [true, false]) {
+            const worktreePath = NodePath.join(worktrees, `created-${trackedInDestination}`);
+            yield* driver.createWorktree({
+              cwd,
+              path: worktreePath,
+              refName: trackedInDestination ? "mixed-instructions" : initialBranch,
+              newRefName: `mixed-instructions-copy-${trackedInDestination}`,
+            });
+
+            const destination = NodePath.join(worktreePath, ".claude");
+            assert.equal((yield* fs.lstat(destination)).type, "Directory");
+            assert.equal(
+              (yield* fs.lstat(NodePath.join(destination, "references"))).type,
+              "SymbolicLink",
+            );
+            assert.equal(
+              yield* fs.readFileString(NodePath.join(destination, "references/note.md")),
+              "local reference\n",
+            );
+            assert.isFalse((yield* fs.readDirectory(destination)).includes("settings.local.json"));
+            const settings = NodePath.join(destination, "settings.json");
+            const trackedDirectory = NodePath.join(destination, "tracked-dir");
+            if (trackedInDestination) {
+              assert.equal((yield* fs.lstat(settings)).type, "File");
+              assert.equal(yield* fs.readFileString(settings), "{}\n");
+              assert.equal((yield* fs.lstat(trackedDirectory)).type, "Directory");
+            } else {
+              assert.isFalse(yield* fs.exists(settings));
+              assert.isFalse(yield* fs.exists(trackedDirectory));
+            }
+            assert.equal(yield* git(worktreePath, ["status", "--porcelain"]), "");
+          }
+        }),
+    );
+
+    it.effect("does not carry local agent instructions from the parent of a bare .git", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const fs = yield* FileSystem.FileSystem;
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const root = yield* makeTmpDir("git-bare-");
+        const bare = NodePath.join(root, ".git");
+        const linkedPath = NodePath.join(root, "linked");
+        const worktreePath = NodePath.join(root, "created");
+
+        yield* git(cwd, ["clone", "--bare", "--local", "--", cwd, bare]);
+        yield* writeTextFile(root, "AGENTS.md", "instructions outside the bare repository\n");
+        yield* git(bare, ["worktree", "add", "--detach", linkedPath, initialBranch]);
+
+        yield* driver.createWorktree({
+          cwd: linkedPath,
+          path: worktreePath,
+          refName: initialBranch,
+          newRefName: "bare-instructions",
+        });
+
+        assert.isFalse(yield* fs.exists(NodePath.join(worktreePath, "AGENTS.md")));
+        assert.equal(yield* git(worktreePath, ["status", "--porcelain"]), "");
+      }),
+    );
+
     it.effect.each(["current", "legacy"] as const)(
       "preserves another creator's worktree on its new branch at the same path (%s)",
       (version) =>
