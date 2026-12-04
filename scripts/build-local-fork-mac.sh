@@ -35,11 +35,12 @@ done
 rm -rf "$HOME/Library/Caches/t3code-updater"
 
 install_target="$HOME/Applications/T3 Code Fork.app"
+legacy_target="$HOME/Applications/T3 Code Custom.app"
 stage_target="$HOME/Applications/T3 Code Fork (Next).app"
 mkdir -p "$HOME/Applications"
 
 is_running=false
-if pgrep -f "$install_target/Contents/MacOS/" >/dev/null 2>&1; then
+if pgrep -f "$install_target/Contents/MacOS/" >/dev/null 2>&1 || pgrep -f "$legacy_target/Contents/MacOS/" >/dev/null 2>&1; then
   is_running=true
 fi
 
@@ -50,19 +51,23 @@ if [[ "$is_running" == true ]]; then
     nohup bash -c '
       sleep 2
       osascript -e "tell application \"T3 Code Fork\" to quit" >/dev/null 2>&1 || true
+      osascript -e "tell application \"T3 Code Custom\" to quit" >/dev/null 2>&1 || true
       for _ in $(seq 1 20); do
-        pgrep -f "$1/Contents/MacOS/" >/dev/null 2>&1 || break
+        if ! pgrep -f "$1/Contents/MacOS/" >/dev/null 2>&1 && ! pgrep -f "$3/Contents/MacOS/" >/dev/null 2>&1; then
+          break
+        fi
         sleep 0.5
       done
       pkill -f "$1/Contents/MacOS/" >/dev/null 2>&1 || true
+      pkill -f "$3/Contents/MacOS/" >/dev/null 2>&1 || true
       sleep 0.5
       rm -rf "$1"
       mv "$2" "$1"
       open "$1"
-    ' _ "$install_target" "$stage_target" >/dev/null 2>&1 &
+    ' _ "$install_target" "$stage_target" "$legacy_target" >/dev/null 2>&1 &
     printf 'Scheduled auto-restart swap for %s (from %s)\n' "$install_target" "$stage_target"
   else
-    printf 'Built fork (staged because %s is running): %s\n' "$install_target" "$stage_target"
+    printf 'Built fork (staged because T3 Code is running): %s\n' "$stage_target"
   fi
 else
   rm -rf "$install_target" "$stage_target"
