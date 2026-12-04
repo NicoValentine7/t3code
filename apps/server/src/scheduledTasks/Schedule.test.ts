@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 
-import { isSameSchedule, nextScheduledRunAt } from "./Schedule.ts";
+import { isMissedFixedTimeRun, isSameSchedule, nextScheduledRunAt } from "./Schedule.ts";
 
 describe("scheduled task schedule calculation", () => {
   it("skips to the next matching fixed-time weekday", () => {
@@ -96,5 +96,39 @@ describe("scheduled task schedule calculation", () => {
         { type: "fixed_time", timeOfDay: "09:00" },
       ),
     ).toBe(false);
+  });
+});
+
+describe("cron schedules", () => {
+  it.each([
+    ["0 18 28 * *", "2026-07-01T00:00Z", "2026-07-28T18:00:00.000Z"],
+    ["0 9 31 * *", "2026-01-31T09:00Z", "2026-03-31T09:00:00.000Z"],
+    ["0 9 31 * *", "2026-03-31T09:00Z", "2026-05-31T09:00:00.000Z"],
+    ["0 9 1 1,4,7,10 *", "2026-10-01T09:00Z", "2027-01-01T09:00:00.000Z"],
+  ])("advances %s after %s", (expression, from, expected) => {
+    const next = nextScheduledRunAt(
+      { type: "cron", expression },
+      DateTime.makeZonedUnsafe(from, { timeZone: "UTC" }),
+    );
+    expect(next && DateTime.formatIso(next)).toBe(expected);
+  });
+
+  it("uses the earlier New York fall-back slot and preserves the zone for the next run", () => {
+    const schedule = { type: "cron", expression: "30 1 * * SUN" } as const;
+    const first = nextScheduledRunAt(
+      schedule,
+      DateTime.makeZonedUnsafe("2026-11-01T05:00Z", { timeZone: "America/New_York" }),
+    );
+    expect(first && DateTime.formatIso(first)).toBe("2026-11-01T05:30:00.000Z");
+    const second = first && nextScheduledRunAt(schedule, first);
+    expect(second && DateTime.formatIso(second)).toBe("2026-11-08T06:30:00.000Z");
+  });
+  it("compares the parsed fields and applies the ten-minute grace period", () => {
+    const schedule = { type: "cron", expression: "0  9 * * 0" } as const;
+    expect(isSameSchedule(schedule, { type: "cron", expression: "0 9 * * 7" })).toBe(true);
+    expect(isSameSchedule(schedule, { type: "cron", expression: "0 10 * * 0" })).toBe(false);
+    const due = DateTime.makeUnsafe("2026-11-01T09:00Z");
+    expect(isMissedFixedTimeRun(schedule, due, DateTime.addDuration(due, 600_000))).toBe(false);
+    expect(isMissedFixedTimeRun(schedule, due, DateTime.addDuration(due, 600_001))).toBe(true);
   });
 });

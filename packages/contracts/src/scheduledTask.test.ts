@@ -88,3 +88,19 @@ describe("webhook filters", () => {
     expect(accepts([{ path: "body.action", op: "matches", value: "^opened$" }])).toBe(false);
   });
 });
+
+it.each(["0 18 28 * *", "*/15 9-17 * * 1-5", "0 9 1 1,4,7,10 *", "0 0 29 2 *", "0 0 31 2 MON"])(
+  "accepts cron %s",
+  (expression) => {
+    const schedule = { type: "cron", expression };
+    expect(decodeSchedule(schedule)).toEqual(schedule);
+    expect(decodeUpsertSchedule(schedule)).toEqual(schedule);
+  },
+);
+it.each(["* * * * * *", "* * * *", "bad * * * *", "0 0 31 2 *", "0 24 * * *", "* * * * *\u00a0*"])(
+  "rejects cron %s",
+  (expression) => {
+    for (const decode of [decodeSchedule, decodeUpsertSchedule])
+      expect(() => decode({ type: "cron", expression })).toThrow();
+  },
+);

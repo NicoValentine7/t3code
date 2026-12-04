@@ -3,6 +3,8 @@ import * as Schema from "effect/Schema";
 import { isListedThreadLineage, isWebhookDedupeTemplate } from "@t3tools/contracts";
 import {
   EnvironmentId,
+  isValidCronExpression,
+  normalizeCronExpression,
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   type ProjectId,
   ScheduledTaskId,
@@ -56,6 +58,12 @@ export function scheduleLabel(
   locale: string = getActiveLocale(),
 ): string {
   if (schedule.type === "webhook") return resolve(msg("On webhook"));
+  if (schedule.type === "cron") {
+    const zone = scheduleTimeZoneLabel(timeZone, runAt);
+    return zone === undefined
+      ? resolve(msg`Cron: ${{ expression: schedule.expression }}`)
+      : resolve(msg`Cron: ${{ expression: schedule.expression }} (${{ zone }})`);
+  }
   if (schedule.type === "once") {
     return resolve(
       msg`Once, ${{ time: formatDateTimeTimestamp(schedule.runAt, timestampFormat) }}`,
@@ -121,7 +129,7 @@ export function validateScheduledTasksSearch(raw: Record<string, unknown>): {
   };
 }
 
-export type ScheduleMode = "fixed" | "once" | "interval" | "webhook";
+export type ScheduleMode = "fixed" | "cron" | "once" | "interval" | "webhook";
 export type WorkspaceMode = "root" | "worktree" | "existing_worktree";
 
 export interface DraftState {
@@ -130,6 +138,7 @@ export interface DraftState {
   readonly prompt: string;
   readonly enabled: boolean;
   readonly scheduleMode: ScheduleMode;
+  readonly cronExpression: string;
   readonly intervalMinutes: string;
   readonly timeOfDay: string;
   /** Local date and time as a `datetime-local` input value, such as 2026-11-02T15:00. */
@@ -180,6 +189,8 @@ export function scheduleDraftErrors(draft: DraftState, resolve: MessageResolver 
   const invalidRunTime = (description: string) => [
     { title: resolve(msg("Invalid run time")), description },
   ];
+  if (draft.scheduleMode === "cron" && !isValidCronExpression(draft.cronExpression))
+    return invalidRunTime(resolve(msg("Enter a five-field cron expression with a matching date.")));
   if (draft.scheduleMode === "once") {
     const runAt = new Date(draft.runAt);
     if (Number.isNaN(runAt.getTime())) return invalidRunTime(resolve(msg("Pick a date and time.")));
@@ -249,6 +260,8 @@ export function webhookDeliveryLabel(
 
 export function scheduleFromDraft(draft: DraftState): ScheduledTaskUpsertSchedule | null {
   if (scheduleDraftErrors(draft).length > 0) return null;
+  if (draft.scheduleMode === "cron")
+    return { type: "cron", expression: normalizeCronExpression(draft.cronExpression) };
   if (draft.scheduleMode === "once") {
     const saved = draft.savedRunAt ? new Date(draft.savedRunAt) : null;
     if (saved !== null && toDateTimeLocalValue(saved) === draft.runAt)
@@ -329,6 +342,7 @@ export function taskToDraft(task: ScheduledTask): DraftState {
     prompt: task.prompt,
     enabled: task.enabled,
     scheduleMode: schedule.type === "fixed_time" ? "fixed" : schedule.type,
+    cronExpression: schedule.type === "cron" ? schedule.expression : "0 9 1 * *",
     intervalMinutes:
       schedule.type === "interval" ? String(Math.max(1, schedule.everyMs / 60_000)) : "15",
     // A time input shows nothing for an unpadded hour such as 9:05, which agents may save.

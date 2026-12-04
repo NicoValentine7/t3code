@@ -269,3 +269,11 @@ describe("scheduled task worktree base", () => {
     });
   });
 });
+
+it("round-trips cron drafts and rejects second-level schedules", () => {
+  const schedule = { type: "cron", expression: "0 18 28 * *" } as const;
+  const draft = scheduleDraftForTask({ schedule });
+  expect(draft.mode).toBe("cron");
+  expect(scheduleFromDraft({ ...draft, cronExpression: "0  18\t28 * *" })).toEqual(schedule);
+  expect(scheduleFromDraft({ ...draft, cronExpression: "* * * * * *" })).toBeNull();
+});

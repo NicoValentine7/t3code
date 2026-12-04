@@ -1,3 +1,6 @@
+import * as Cron from "effect/Cron";
+import type * as DateTime from "effect/DateTime";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import {
@@ -43,6 +46,41 @@ const ScheduledTaskFixedTimeSchedule = Schema.Struct({
       description: "Default: every day.",
     }),
   ),
+});
+
+export function normalizeCronExpression(expression: string): string {
+  return expression.replace(/[\t-\r ]+/g, " ").trim();
+}
+
+export function parseScheduledTaskCron(expression: string, zone?: DateTime.TimeZone | string) {
+  const normalized = normalizeCronExpression(expression);
+  if (!/^\S+(?: \S+){4}$/.test(normalized)) return null;
+  const parsed = Cron.parse(normalized, zone);
+  return Result.isSuccess(parsed) ? parsed.success : null;
+}
+
+export function nextScheduledTaskCronDate(
+  expression: string,
+  from: DateTime.DateTime.Input,
+  zone?: DateTime.TimeZone | string,
+): Date | null {
+  const cron = parseScheduledTaskCron(expression, zone);
+  if (!cron) return null;
+  try {
+    return Cron.next(cron, from);
+  } catch {
+    return null;
+  }
+}
+
+export function isValidCronExpression(expression: string): boolean {
+  // Use a fixed UTC date so validation is independent of the caller's clock and zone.
+  return nextScheduledTaskCronDate(expression, "2000-01-01T00:00:00Z", "UTC") !== null;
+}
+
+const ScheduledTaskCronSchedule = Schema.Struct({
+  type: Schema.Literal("cron"),
+  expression: TrimmedNonEmptyString.check(Schema.makeFilter(isValidCronExpression)),
 });
 
 const ISO_WITH_OFFSET =
@@ -202,6 +240,7 @@ export const ScheduledTaskSchedule = Schema.Union([
   ScheduledTaskIntervalSchedule,
   ScheduledTaskFixedTimeSchedule,
   ScheduledTaskOnceSchedule,
+  ScheduledTaskCronSchedule,
   ScheduledTaskWebhookSchedule,
 ]);
 export type ScheduledTaskSchedule = typeof ScheduledTaskSchedule.Type;
@@ -217,6 +256,7 @@ export const ScheduledTaskUpsertSchedule = Schema.Union([
   }),
   ScheduledTaskFixedTimeSchedule,
   ScheduledTaskOnceSchedule,
+  ScheduledTaskCronSchedule,
   ScheduledTaskUpsertWebhookSchedule,
 ]);
 export type ScheduledTaskUpsertSchedule = typeof ScheduledTaskUpsertSchedule.Type;

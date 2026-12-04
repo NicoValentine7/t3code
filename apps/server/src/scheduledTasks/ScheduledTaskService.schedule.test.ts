@@ -450,7 +450,10 @@ it.effect(
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
-it.effect("a fixed-time slot missed while the server was off shows on the task", () =>
+it.effect.each([
+  { type: "fixed_time", timeOfDay: "09:00" },
+  { type: "cron", expression: "0  9 * * *" },
+] as const)("a $type slot missed while the server was off shows on the task", (schedule) =>
   Effect.gen(function* () {
     const at = (hour: number, minute = 0, day = 1) =>
       DateTime.makeZonedUnsafe(
@@ -489,7 +492,7 @@ it.effect("a fixed-time slot missed while the server was off shows on the task",
             title: "Morning bookkeeping",
             prompt: "Update yesterday's notes.",
             enabled: true,
-            schedule: { type: "fixed_time", timeOfDay: "09:00" },
+            schedule,
             projectId: "project-missed-slot",
             workspaceStrategy: { type: "root" },
             modelSelection: { instanceId: "codex", model: "gpt-5.4" },
@@ -497,6 +500,21 @@ it.effect("a fixed-time slot missed while the server was off shows on the task",
             interactionMode: "default",
           }),
         );
+        if (schedule.type === "cron") {
+          expect(task.schedule).toEqual({ type: "cron", expression: "0 9 * * *" });
+          const changed = yield* service.upsert({
+            ...task,
+            schedule: { type: "cron", expression: "30 9 * * *" },
+          });
+          expect(changed.task.nextRunAt).toBe(DateTime.formatIso(at(9, 30)));
+          yield* service.upsert({ ...task, schedule });
+          expect(
+            (yield* service.setEnabled({ id: task.id, enabled: false })).task.nextRunAt,
+          ).toBeNull();
+          expect((yield* service.setEnabled({ id: task.id, enabled: true })).task.nextRunAt).toBe(
+            DateTime.formatIso(at(9)),
+          );
+        }
         yield* service.runNow({ id: task.id });
         return task.id;
       }),
@@ -515,6 +533,15 @@ it.effect("a fixed-time slot missed while the server was off shows on the task",
     expect(listed?.id).toBe(taskId);
     expect(yield* Ref.get(launches)).toBe(1);
     expect(listed?.nextRunAt).toBe(DateTime.formatIso(DateTime.toUtc(at(9, 0, 2))));
+    yield* TestClock.setTime(DateTime.toEpochMillis(at(9, 0, 2)));
+    yield* withServer(
+      Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        yield* TestClock.adjust("6 seconds");
+        expect((yield* service.list()).tasks[0]?.nextRunAt).toBe(DateTime.formatIso(at(9, 0, 3)));
+      }),
+    );
+    expect(yield* Ref.get(launches)).toBe(2);
     // The skipped slot must not read as the earlier manual run's clean success.
     expect({ status: listed?.lastRunStatus, error: listed?.lastRunError }).not.toEqual({
       status: "succeeded",

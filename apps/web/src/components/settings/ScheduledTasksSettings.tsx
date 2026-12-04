@@ -40,6 +40,7 @@ import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-
 import {
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   MAX_WEBHOOK_FILTERS,
+  nextScheduledTaskCronDate,
   MIN_SCHEDULED_TASK_INTERVAL_MS,
   ProviderInstanceId,
   resolveEnvironmentMachineKind,
@@ -197,6 +198,7 @@ const EMPTY_DRAFT: DraftState = {
   scheduleMode: "fixed",
   intervalMinutes: "15",
   timeOfDay: "09:00",
+  cronExpression: "0 9 1 * *",
   runAt: "",
   savedRunAt: "",
   weekdays: new Set([1, 2, 3, 4, 5]),
@@ -1501,7 +1503,9 @@ function ScheduledTaskEditorForm({
   const { scope, connectedEnvironments } = useSettingsScope();
   const [environmentId, setEnvironmentId] = useState(initialEnvironmentId);
   const environment = useEnvironment(environmentId);
-  // Older servers reject one-time schedules, so offer Once only where it can save.
+  const offersCron =
+    environment?.serverConfig?.environment.capabilities.cronSchedules === true ||
+    task?.schedule.type === "cron";
   const offersOnce =
     environment?.serverConfig?.environment.capabilities.oneTimeSchedules === true ||
     task?.schedule.type === "once";
@@ -1555,6 +1559,16 @@ function ScheduledTaskEditorForm({
     draft.editingId !== null &&
     tasksQuery.data !== null &&
     !tasksQuery.data.tasks.some((entry) => entry.id === draft.editingId);
+  const minute = useNowMinute();
+  const cronZone = tasksQuery.data?.timeZone;
+  const cronPreview =
+    draft.scheduleMode === "cron"
+      ? nextScheduledTaskCronDate(
+          draft.cronExpression,
+          `${minute}:00Z`,
+          cronZone ?? new Intl.DateTimeFormat().resolvedOptions().timeZone,
+        )
+      : null;
   const runAtZone = scheduleTimeZoneLabel(tasksQuery.data?.timeZone);
   const liveTask = tasksQuery.data
     ? (tasksQuery.data.tasks.find((entry) => entry.id === draft.editingId) ?? null)
@@ -1666,6 +1680,13 @@ function ScheduledTaskEditorForm({
       (!Number.isSafeInteger(schedule.everyMs) || schedule.everyMs < MIN_SCHEDULED_TASK_INTERVAL_MS)
     ) {
       reportFailure(gt`Invalid interval`, gt`Enter an interval of at least one minute.`);
+      return;
+    }
+    if (schedule.type === "cron" && !offersCron) {
+      reportFailure(
+        gt`Cron is unavailable in this environment.`,
+        gt`Choose another schedule or update the server.`,
+      );
       return;
     }
     if (schedule.type === "once" && !offersOnce) {
@@ -2020,6 +2041,7 @@ function ScheduledTaskEditorForm({
                   const mode = values[0] as ScheduleMode | undefined;
                   if (
                     mode === "fixed" ||
+                    mode === "cron" ||
                     mode === "once" ||
                     mode === "interval" ||
                     mode === "webhook"
@@ -2053,6 +2075,11 @@ function ScheduledTaskEditorForm({
                 {offersOnce || draft.scheduleMode === "once" ? (
                   <Toggle value="once">
                     <T>Once</T>
+                  </Toggle>
+                ) : null}
+                {offersCron || draft.scheduleMode === "cron" ? (
+                  <Toggle value="cron">
+                    <T>Cron</T>
                   </Toggle>
                 ) : null}
                 <Toggle value="interval">
@@ -2250,6 +2277,49 @@ function ScheduledTaskEditorForm({
                     </Field>
                   </div>
                 ) : null}
+              </div>
+            ) : draft.scheduleMode === "cron" ? (
+              <div className="grid gap-2">
+                <Label htmlFor="scheduled-task-cron">
+                  <T>Cron expression</T> {runAtZone}
+                </Label>
+                <Input
+                  id="scheduled-task-cron"
+                  font="mono"
+                  placeholder="0 18 28 * *"
+                  aria-describedby="scheduled-task-cron-hint"
+                  value={draft.cronExpression}
+                  onChange={(event) =>
+                    setDraft((current) => ({ ...current, cronExpression: event.target.value }))
+                  }
+                />
+                <span id="scheduled-task-cron-hint" className="text-xs text-muted-foreground">
+                  <T>Minute, hour, day of month, month, weekday</T>
+                </span>
+                <div className="flex flex-wrap gap-2">
+                  {[
+                    { expression: "0 9 1 * *", label: gt`Monthly on the 1st` },
+                    { expression: "0 18 28 * *", label: gt`Monthly on the 28th` },
+                    { expression: "0 9 1 1,4,7,10 *", label: gt`Quarterly` },
+                  ].map(({ expression, label }) => (
+                    <Button
+                      key={expression}
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      onClick={() =>
+                        setDraft((current) => ({ ...current, cronExpression: expression }))
+                      }
+                    >
+                      {label}
+                    </Button>
+                  ))}
+                </div>
+                <span aria-live="polite" className="text-xs text-muted-foreground">
+                  {cronPreview
+                    ? gt`Next run: ${{ time: cronPreview.toLocaleString(locale, { timeZone: cronZone, timeZoneName: "short" }) }}`
+                    : gt`Enter a five-field cron expression with a matching date.`}
+                </span>
               </div>
             ) : draft.scheduleMode === "once" ? (
               <div className="flex items-center gap-2">

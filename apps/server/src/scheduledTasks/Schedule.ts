@@ -1,4 +1,10 @@
-import { MIN_SCHEDULED_TASK_INTERVAL_MS, type ScheduledTaskSchedule } from "@t3tools/contracts";
+import {
+  MIN_SCHEDULED_TASK_INTERVAL_MS,
+  parseScheduledTaskCron,
+  nextScheduledTaskCronDate,
+  type ScheduledTaskSchedule,
+} from "@t3tools/contracts";
+import * as Cron from "effect/Cron";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 
@@ -19,6 +25,12 @@ export function nextScheduledRunAt(
   from: DateTime.DateTime,
 ): DateTime.DateTime | null {
   if (schedule.type === "webhook") return null;
+  if (schedule.type === "cron") {
+    const zone = DateTime.isZoned(from) ? from.zone : undefined;
+    const next = nextScheduledTaskCronDate(schedule.expression, DateTime.toDateUtc(from), zone);
+    if (!next) return null;
+    return zone ? DateTime.makeZonedUnsafe(next, { timeZone: zone }) : DateTime.makeUnsafe(next);
+  }
   if (schedule.type === "once") {
     const runAt = DateTime.make(schedule.runAt);
     return Option.isSome(runAt) &&
@@ -61,6 +73,12 @@ export function isSameSchedule(a: ScheduledTaskSchedule, b: ScheduledTaskSchedul
     );
   }
   if (a.type === "webhook") return b.type === "webhook";
+  if (a.type === "cron") {
+    if (b.type !== "cron") return false;
+    const left = parseScheduledTaskCron(a.expression);
+    const right = parseScheduledTaskCron(b.expression);
+    return left !== null && right !== null && Cron.Equivalence(left, right);
+  }
   if (a.type === "once") return b.type === "once" && Date.parse(a.runAt) === Date.parse(b.runAt);
   if (b.type !== "fixed_time") return false;
   // Compare parsed times so padded-hour edits do not reschedule pending runs.
@@ -82,6 +100,6 @@ export function isMissedFixedTimeRun(
   dueAt: DateTime.DateTime,
   now: DateTime.DateTime,
 ): boolean {
-  if (schedule.type !== "fixed_time") return false;
+  if (schedule.type !== "fixed_time" && schedule.type !== "cron") return false;
   return DateTime.toEpochMillis(now) - DateTime.toEpochMillis(dueAt) > MISSED_FIXED_TIME_GRACE_MS;
 }

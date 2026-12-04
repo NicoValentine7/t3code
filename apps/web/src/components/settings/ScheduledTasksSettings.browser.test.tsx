@@ -114,7 +114,12 @@ function environment() {
     entry: { target: { _tag: "PrimaryConnectionTarget" } },
     connection: { phase: state.connected ? "connected" : "disconnected" },
     serverConfig: state.connected
-      ? { environment: { platform: "linux", capabilities: { oneTimeSchedules: true } } }
+      ? {
+          environment: {
+            platform: "linux",
+            capabilities: { oneTimeSchedules: true, cronSchedules: true },
+          },
+        }
       : null,
   };
 }
@@ -304,6 +309,21 @@ describe("ScheduledTasksSettings", () => {
     },
   );
 
+  it("previews and saves a monthly cron preset", async () => {
+    setupEffortTask();
+    await using _screen = await render(<ScheduledTasksSettings taskId={task.id} />);
+    await page.getByText("Cron", { exact: true }).click();
+    await page.getByRole("button", { name: "Monthly on the 28th" }).click();
+    await expect.element(page.getByLabelText(/Cron expression/)).toHaveValue("0 18 28 * *");
+    await expect.element(page.getByText(/^Next run:/)).toBeVisible();
+    await page.getByRole("button", { name: "Save task" }).click();
+    await vi.waitFor(() =>
+      expect(state.upsert).toHaveBeenCalledWith(expect.anything(), {
+        environmentId,
+        input: expect.objectContaining({ schedule: { type: "cron", expression: "0 18 28 * *" } }),
+      }),
+    );
+  });
   it("saves a changed effort and drops options when switching models", async () => {
     const selection = setupEffortTask();
     await using screen = await render(<ScheduledTasksSettings taskId={task.id} />);

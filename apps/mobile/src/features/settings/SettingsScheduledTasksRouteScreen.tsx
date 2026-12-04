@@ -132,6 +132,12 @@ function describeSchedule(
   locale: string,
 ): string {
   if (task.schedule.type === "webhook") return resolve(msg("On webhook"));
+  if (task.schedule.type === "cron") {
+    const zone = scheduleTimeZoneLabel(timeZone, task.nextRunAt);
+    return zone === undefined
+      ? resolve(msg`Cron: ${{ expression: task.schedule.expression }}`)
+      : resolve(msg`Cron: ${{ expression: task.schedule.expression }} (${{ zone }})`);
+  }
   if (task.schedule.type === "once") {
     const runAt = new Date(task.schedule.runAt);
     return resolve(
@@ -799,6 +805,8 @@ function TaskForm({
     }
   };
 
+  const offersCron =
+    config?.environment.capabilities.cronSchedules === true || draft.task?.schedule.type === "cron";
   const offersOnce =
     config?.environment.capabilities.oneTimeSchedules === true ||
     draft.task?.schedule.type === "once";
@@ -831,6 +839,15 @@ function TaskForm({
       Dialog.alert(
         gt`Invalid age limit`,
         gt`Enter whole minutes from 1 to ${{ max: MAX_WEBHOOK_DELIVERY_AGE_MINUTES }}, or leave it blank.`,
+      );
+      return;
+    }
+    if (draft.schedule.mode === "cron" && (!offersCron || !schedule)) {
+      Dialog.alert(
+        gt`Cron expression`,
+        offersCron
+          ? gt`Enter a five-field cron expression with a matching date.`
+          : gt`Cron is unavailable in this environment.`,
       );
       return;
     }
@@ -1152,6 +1169,9 @@ function TaskForm({
                       },
                     ]
                   : []),
+                ...(offersCron || draft.schedule.mode === "cron"
+                  ? [{ value: "cron" as const, label: gt`Cron` }]
+                  : []),
                 { value: "interval", label: gt`Interval` },
                 ...(webhookDenial === undefined || draft.schedule.mode === "webhook"
                   ? [{ value: "webhook" as const, label: gt`On webhook` }]
@@ -1271,6 +1291,25 @@ function TaskForm({
             <Text className="border-t border-border-subtle px-4 py-3 text-sm text-foreground-muted">
               {gt`${{ reason: webhookDenial }} Switch the task to a timer, or turn it off, to save it.`}
             </Text>
+          ) : draft.schedule.mode === "cron" ? (
+            <>
+              <FormField
+                label={gt`Cron expression`}
+                value={draft.schedule.cronExpression}
+                placeholder="0 18 28 * *"
+                disabled={saving}
+                borderTop
+                onChange={(cronExpression) =>
+                  setDraft((current) => ({
+                    ...current,
+                    schedule: { ...current.schedule, cronExpression },
+                  }))
+                }
+              />
+              <Text className="px-4 pb-3 text-sm text-foreground-muted">
+                <T>Minute, hour, day of month, month, weekday</T> {runAtZone}
+              </Text>
+            </>
           ) : draft.schedule.mode === "once" ? (
             (["date", "time"] as const).map((field) => {
               const runAt = new Date(draft.schedule.runAt);

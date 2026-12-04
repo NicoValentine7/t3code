@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 const { Children, mocks } = vi.hoisted(() => ({
   Children: ({ children }: { children?: ReactNode }) => children,
   mocks: {
+    cronSchedules: false,
     upsert: vi.fn(),
     alert: vi.fn(),
     tasks: [] as ScheduledTask[],
@@ -112,7 +113,13 @@ vi.mock("../../state/entities", () => ({
     { environmentId: "target", id: "target-project", title: "Target project" },
   ],
   useServerConfigs: () => new Map(),
-  useEnvironmentServerConfig: () => null,
+  useEnvironmentServerConfig: () =>
+    mocks.cronSchedules
+      ? {
+          environment: { platform: { machine: "server" }, capabilities: { cronSchedules: true } },
+          providers: [],
+        }
+      : null,
   useThreadShell: () => null,
 }));
 vi.mock("./settings-environment-filter", () => ({
@@ -165,6 +172,7 @@ beforeEach(() => {
   root = createRoot(container);
   mocks.alert.mockReset();
   mocks.upsert.mockReset();
+  mocks.cronSchedules = false;
   mocks.timePicker = null;
   mocks.upsert.mockResolvedValue({ _tag: "Success" });
   const task: ScheduledTask = {
@@ -219,6 +227,20 @@ function button(label: string) {
   return element;
 }
 describe("scheduled task batched edits", () => {
+  it("offers cron on a capable server and saves the selected expression", async () => {
+    expect(container.textContent).not.toContain("Cron");
+    mocks.cronSchedules = true;
+    act(() => button("Toggle enabled").click());
+    await act(async () => {
+      button("Cron").click();
+      button("Save changes").click();
+    });
+    expect(mocks.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({ schedule: { type: "cron", expression: "0 9 1 * *" } }),
+      }),
+    );
+  });
   it("submits the selected interval when saved before React commits", async () => {
     await act(async () => {
       button("Interval").click();

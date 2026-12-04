@@ -32,12 +32,28 @@ const dependencies = Layer.mergeAll(
     namedProjectsRoot: "/projects",
     isScratchProject: () => Effect.succeed(false),
   }),
-  Layer.mock(Projects.ProjectService)({}),
+  Layer.mock(Projects.ProjectService)({
+    getById: (id) =>
+      Effect.succeedSome({
+        id,
+        title: "Project",
+        workspaceRoot: "/projects/test",
+        defaultModelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "test" },
+        scripts: [],
+        createdAt: "2026-01-01T00:00:00Z",
+        updatedAt: "2026-01-01T00:00:00Z",
+        deletedAt: null,
+      }),
+  }),
   Layer.mock(Providers.ProviderRegistry)({}),
   Layer.mock(ProviderAdapters.ProviderAdapterRegistryV2)({}),
   Layer.mock(Threads.ThreadManagementService)({}),
-  Layer.mock(Launch.ThreadLaunchService)({}),
-  Layer.mock(Git.GitVcsDriver)({}),
+  Layer.mock(Launch.ThreadLaunchService)({ isNonGitProject: () => Effect.succeed(false) }),
+  Layer.mock(Git.GitVcsDriver)({
+    resolvePrimaryRemoteName: () => Effect.succeed("origin"),
+    resolveDefaultBranchName: () => Effect.succeed("main"),
+    resolveCommit: () => Effect.succeed({ commitSha: "abc123" }),
+  }),
   Layer.mock(Secrets.SecretRequests)({}),
   Layer.mock(RemoteDelegation.RemoteDelegation)({}),
   Layer.mock(Scheduler.Scheduler)({ register: () => Effect.void }),
@@ -88,4 +104,27 @@ it.effect("an MCP edit cannot recreate a concurrently deleted schedule", () =>
     expect((yield* schedules.list()).tasks).toEqual([]);
     expect(result._tag).toBe("Failure");
   }).pipe(Effect.provide(layer)),
+);
+
+it.effect("creates, edits and lists a cron task through MCP", () =>
+  Effect.gen(function* () {
+    const mcp = yield* Mcp.OrchestratorMcpService;
+    const created = yield* mcp.scheduleTask(client, {
+      projectId: ProjectId.make("project"),
+      prompt: "Review",
+      schedule: { type: "cron", expression: "0 18 28 * *" },
+    });
+    expect(created.schedule).toEqual({ type: "cron", expression: "0 18 28 * *" });
+    const edited = yield* mcp.updateScheduledTask(client, {
+      scheduledTaskId: created.scheduledTaskId,
+      schedule: { type: "cron", expression: "0 9 1 1,4,7,10 *" },
+    });
+    expect((yield* mcp.listScheduledTasks(client, {})).tasks).toContainEqual(
+      expect.objectContaining({
+        scheduledTaskId: created.scheduledTaskId,
+        schedule: edited.schedule,
+      }),
+    );
+    expect(edited.schedule).toEqual({ type: "cron", expression: "0 9 1 1,4,7,10 *" });
+  }).pipe(Effect.provide(Mcp.layer.pipe(Layer.provide(layer)))),
 );

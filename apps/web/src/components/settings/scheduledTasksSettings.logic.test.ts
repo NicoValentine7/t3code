@@ -502,3 +502,12 @@ it("shows schedule times in the Time format setting", () => {
     expect(scheduleLabel(once, hour12 ? "12-hour" : "24-hour")).toBe(`Once, ${dateTime}`);
   }
 });
+
+it("round-trips a cron draft and labels it in the server zone", () => {
+  const schedule = { type: "cron", expression: "0 18 28 * *" } as const;
+  const draft = taskToDraft({ ...legacyTask, schedule });
+  expect(draft.scheduleMode).toBe("cron");
+  expect(scheduleFromDraft({ ...draft, cronExpression: "0  18\t28 * *" })).toEqual(schedule);
+  expect(scheduleFromDraft({ ...draft, cronExpression: "0 0 31 2 *" })).toBeNull();
+  expect(scheduleLabel(schedule, "24-hour", "UTC")).toBe("Cron: 0 18 28 * * (UTC)");
+});
