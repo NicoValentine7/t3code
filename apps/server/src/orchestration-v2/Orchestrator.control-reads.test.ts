@@ -92,6 +92,248 @@ const makeTestLayer = (
   );
 const layerTest = makeTestLayer();
 
+it.effect("promotes a side chat without replacing its history or provider session", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const projectId = ProjectId.make("promotion-project");
+    const parentId = ThreadId.make("promotion-parent");
+    const threadId = ThreadId.make("promotion-side-chat");
+    const otherSideId = ThreadId.make("promotion-other-side-chat");
+    const promote = (target: ThreadId, key: string) =>
+      orchestrator.dispatch({
+        type: "thread.side-chat.promote",
+        commandId: CommandId.make(key),
+        threadId: target,
+      });
+    const send = (target: ThreadId, text: string) =>
+      orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`send:${target}`),
+        threadId: target,
+        messageId: MessageId.make(`message:${target}`),
+        text,
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("promotion-create-parent"),
+      threadId: parentId,
+      projectId,
+      title: "Parent",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* send(parentId, "The parent's history");
+    const parent = yield* projections.getThreadProjection(parentId);
+    const sourceRun = parent.runs[0]!;
+    const now = yield* DateTime.now;
+    yield* projections.apply({
+      type: "run.updated",
+      id: EventId.make("promotion-source-completed"),
+      threadId: parentId,
+      runId: sourceRun.id,
+      occurredAt: now,
+      payload: { ...sourceRun, status: "completed", completedAt: now },
+    });
+
+    for (const targetThreadId of [threadId, otherSideId]) {
+      yield* orchestrator.dispatch({
+        type: "thread.fork",
+        commandId: CommandId.make(`fork:${targetThreadId}`),
+        sourceThreadId: parentId,
+        targetThreadId,
+        sourcePoint: { type: "run", runId: sourceRun.id },
+        sideChat: true,
+        createdBy: "user",
+        creationSource: "web",
+      });
+    }
+    yield* send(threadId, "The side chat's history");
+    const side = yield* projections.getThreadProjection(threadId);
+    assert.equal(side.thread.forkedFrom?.type, "run");
+    assert.equal(side.messages[0]?.text, "The side chat's history");
+    const sessionId = side.providerThreads[0]?.providerSessionId;
+    assert.isString(sessionId);
+    yield* projections.apply({
+      type: "provider-session.attached",
+      id: EventId.make("promotion-side-session"),
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: sessionId!,
+        driver: adapter.driver,
+        providerInstanceId: instanceId,
+        status: "ready",
+        cwd: "/repo",
+        model: modelSelection.model,
+        capabilities: CodexProviderCapabilitiesV2,
+        createdAt: now,
+        updatedAt: now,
+        lastError: null,
+      },
+    });
+    const activeRun = side.runs[0]!;
+    yield* projections.apply({
+      type: "run.updated",
+      id: EventId.make("promotion-side-running"),
+      threadId,
+      runId: activeRun.id,
+      occurredAt: now,
+      payload: { ...activeRun, status: "running", startedAt: now },
+    });
+    const childId = ThreadId.make("promotion-subagent");
+    yield* projections.apply({
+      type: "thread.created",
+      id: EventId.make("promotion-side-subagent-created"),
+      threadId: childId,
+      occurredAt: now,
+      payload: {
+        ...side.thread,
+        id: childId,
+        lineage: {
+          parentThreadId: threadId,
+          relationshipToParent: "subagent",
+          rootThreadId: parentId,
+          sideChat: true,
+        },
+        activeProviderThreadId: null,
+        forkedFrom: null,
+      },
+    });
+    const before = yield* projections.getThreadProjection(threadId);
+    assert.equal((yield* Effect.exit(promote(parentId, "promote-main")))._tag, "Failure");
+    assert.equal((yield* Effect.exit(promote(childId, "promote-subagent")))._tag, "Failure");
+    yield* promote(threadId, "promotion");
+    const after = yield* projections.getThreadProjection(threadId);
+
+    const lineage = {
+      parentThreadId: null,
+      relationshipToParent: null,
+      rootThreadId: threadId,
+      sideChat: false,
+    };
+    assert.deepEqual(after.thread, {
+      ...before.thread,
+      lineage,
+      forkedFrom: null,
+      updatedAt: after.thread.updatedAt,
+    });
+    assert.deepEqual(after.messages, before.messages);
+    assert.deepEqual(after.visibleTurnItems, before.visibleTurnItems);
+    assert.deepEqual(after.runs, before.runs);
+    assert.deepEqual(after.providerThreads, before.providerThreads);
+    assert.deepEqual(
+      after.providerSessions.map((session) => session.id),
+      [sessionId],
+    );
+    assert.deepEqual(after.providerSessions, before.providerSessions);
+    assert.deepEqual(after.contextTransfers, before.contextTransfers);
+    assert.deepEqual(yield* outbox.listByCommandId(CommandId.make("promotion")), []);
+    const shell = (yield* projections.listActiveShellIndex()).find((row) => row.id === threadId);
+    assert.deepEqual(shell?.lineage, lineage);
+    assert.deepEqual(yield* projections.listLiveNestedThreads(threadId), [
+      { threadId: childId, parentThreadId: threadId },
+    ]);
+    assert.deepEqual(yield* projections.listLiveNestedThreads(parentId), [
+      { threadId: otherSideId, parentThreadId: parentId },
+    ]);
+
+    yield* orchestrator.dispatch({
+      type: "thread.archive",
+      commandId: CommandId.make("promotion-archive-parent"),
+      threadId: parentId,
+    });
+    assert.isNull((yield* projections.getThread(threadId)).archivedAt);
+    assert.isNotNull((yield* projections.getThread(otherSideId)).archivedAt);
+    assert.equal((yield* Effect.exit(promote(otherSideId, "promote-archived")))._tag, "Failure");
+    yield* orchestrator.dispatch({
+      type: "thread.delete",
+      commandId: CommandId.make("promotion-delete-parent"),
+      threadId: parentId,
+    });
+    assert.isNull((yield* projections.getThread(threadId)).deletedAt);
+    assert.isNotNull((yield* projections.getThread(otherSideId)).deletedAt);
+    assert.equal((yield* Effect.exit(promote(otherSideId, "promote-deleted")))._tag, "Failure");
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each([true, false])(
+  "starts an unused promoted side chat (parent deleted: %s)",
+  (parentDeleted) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const parentId = ThreadId.make("promotion-unused-parent");
+      const sideId = ThreadId.make("promotion-unused-side");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("promotion-create-unused-parent"),
+        threadId: parentId,
+        projectId: ProjectId.make("promotion-unused-project"),
+        title: "Parent",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.fork",
+        commandId: CommandId.make("promotion-fork-unused"),
+        sourceThreadId: parentId,
+        targetThreadId: sideId,
+        sourcePoint: { type: "latest_stable" },
+        sideChat: true,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.side-chat.promote",
+        commandId: CommandId.make("promotion-of-unused"),
+        threadId: sideId,
+      });
+      if (parentDeleted) {
+        yield* orchestrator.dispatch({
+          type: "thread.delete",
+          commandId: CommandId.make("promotion-delete-unused-parent"),
+          threadId: parentId,
+        });
+      }
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("promotion-start-unused"),
+        threadId: sideId,
+        messageId: MessageId.make("promotion-first-message"),
+        text: "My first message",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const projection = yield* orchestrator.getThreadProjection(sideId);
+      assert.equal(projection.messages[0]?.text, "My first message");
+      assert.equal(
+        projection.contextTransfers[0]?.status,
+        parentDeleted ? "superseded" : "consumed",
+      );
+      if (!parentDeleted) {
+        assert.equal(projection.contextTransfers[0]?.resolution?.strategy, "portable_context");
+      }
+    }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect.each(
   (["provider.switch", "thread.model-selection.set"] as const).flatMap((type) =>
     [

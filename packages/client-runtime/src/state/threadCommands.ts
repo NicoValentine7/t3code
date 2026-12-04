@@ -7,6 +7,7 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   WS_METHODS,
   type EnvironmentId,
+  type OrchestrationV2Command,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
@@ -77,6 +78,7 @@ import {
 import { connectionProjectionPhase } from "../connection/model.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import { requestGuarded } from "../rpc/client.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
 
 export type LoadEarlierThreadHistoryInput = {
@@ -287,6 +289,14 @@ export function createThreadEnvironmentAtoms<R, E>(
     resolveGuestMessage: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:resolve-guest-message",
       execute: resolveGuestMessage,
+      scheduler,
+      concurrency,
+    }),
+    promoteSideChat: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:commands:thread:promote-side-chat",
+      tag: ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+      execute: (input: Extract<OrchestrationV2Command, { type: "thread.side-chat.promote" }>) =>
+        requestGuarded(ORCHESTRATION_V2_WS_METHODS.dispatchCommand, input),
       scheduler,
       concurrency,
     }),

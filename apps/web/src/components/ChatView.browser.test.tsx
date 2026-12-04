@@ -37,7 +37,7 @@ import stylesheet from "~/index.css?inline";
 import { environmentContextRecord } from "~/lib/composerContextRecords";
 import { startWorkspaceFocus } from "~/lib/workspaceFocus";
 import { usePromptStashStore } from "~/promptStashStore";
-import { useRightPanelStore } from "~/rightPanelStore";
+import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadDetails } from "~/state/threads";
@@ -1100,6 +1100,55 @@ it("Cmd+W closes the selected right-panel tabs together", async () => {
 
   await userEvent.keyboard("{Meta>}w{/Meta}");
   await expect.element(tab("Diff")).not.toBeInTheDocument();
+});
+
+it("moves the side chat to the main view and removes only its panel tab", async () => {
+  const style = document.createElement("style");
+  style.textContent = stylesheet;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
+  const parent = threadWithHistory("promote-parent", 1);
+  const sideChat = {
+    ...threadWithHistory("promote-side", 1),
+    sideChatOf: parent.id,
+    olderSettled: true as const,
+  };
+  const sibling = { ...sideChat, ...threadWithHistory("promote-sibling", 1) };
+  await page.viewport(1400, 900);
+  using _environment = installFakeEnvironment([parent, sideChat, sibling], {
+    acceptCommands: true,
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const parentRef = scopeThreadRef(ENVIRONMENT_ID, parent.id);
+  useRightPanelStore.getState().openThread(parentRef, sibling.id);
+  useRightPanelStore.getState().openThread(parentRef, sideChat.id);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${parent.id}`] }),
+  );
+  await router.load();
+  await using screen = await render(<AppRoot router={router} />, { router: false });
+
+  const sideTab = screen.getByRole("button", { name: sideChat.title, exact: true });
+  await userEvent.click(sideTab, { button: "right" });
+  await userEvent.click(page.getByRole("menuitem", { name: "Move to main chats" }));
+  await vi.waitFor(() =>
+    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${sideChat.id}`),
+  );
+  await expect.element(screen.getByText(`Answer 0 for ${sideChat.id}.`)).toBeVisible();
+  expect(dispatchedCommands()).toContainEqual(
+    expect.objectContaining({ type: "thread.side-chat.promote", threadId: sideChat.id }),
+  );
+  expect(dispatchedCommands()).not.toContainEqual(
+    expect.objectContaining({
+      type: expect.stringMatching(/^thread\.(archive|delete)$/),
+      threadId: sideChat.id,
+    }),
+  );
+  const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, parentRef);
+  expect(panel.surfaces.map((surface) => surface.id)).toEqual([`thread:${sibling.id}`]);
 });
 
 it("selecting a side-chat tab focuses that side chat's composer", async () => {

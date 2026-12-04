@@ -459,6 +459,20 @@ const handlers: Record<string, (input: never) => unknown> = {
     Effect.suspend(() => {
       dispatched.push(command);
       if (acceptCommands && !holdCommand(command)) {
+        if (command.type === "thread.side-chat.promote" && shellSubscriber !== null) {
+          const sideChat = threads.find((thread) => thread.id === command.threadId);
+          if (sideChat?.sideChatOf !== undefined) {
+            const { sideChatOf: _parent, ...mainChat } = sideChat;
+            threads = threads.map((thread) => (thread.id === mainChat.id ? mainChat : thread));
+            sequence += 1;
+            return Queue.offer(shellSubscriber, {
+              kind: "thread.updated",
+              sequence,
+              location: "active",
+              thread: shellOf(mainChat),
+            }).pipe(Effect.as({ sequence }));
+          }
+        }
         if (command.type !== "thread.fork" || !command.sideChat || shellSubscriber === null)
           return Effect.succeed({ sequence: sequence + 1 });
         const fork: FakeThread = {

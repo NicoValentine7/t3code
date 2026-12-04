@@ -1,13 +1,15 @@
 import "~/index.css";
 
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
 
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
 import { dismissContextMenu, showContextMenuFallback } from "~/contextMenuFallback";
-import type { RightPanelSurface } from "~/rightPanelStore";
+import type { RightPanelSurface, ThreadSurface } from "~/rightPanelStore";
+import { useQuietThreadShell } from "~/state/entities";
+import { makeThreadFixture } from "~/test-fixtures";
 import { act, render, stubGlobal } from "../../test/render";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import { RightPanelTabs, type RightPanelTabsProps } from "./RightPanelTabs";
@@ -15,6 +17,10 @@ import { subscribePreviewAction } from "./preview/previewActionBus";
 
 const navigateHistory = vi.hoisted(() => vi.fn());
 vi.mock("../navigationHistory", () => ({ canNavigateHistory: () => true, navigateHistory }));
+vi.mock(import("~/state/entities"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useQuietThreadShell: vi.fn(() => null),
+}));
 
 // Chromium starts a gesture scroll, and Electron reports its begin, only for a
 // wheel event the page did not preventDefault; it then scrolls the latched scroller.
@@ -208,6 +214,68 @@ function panel(activeSurface: RightPanelSurface) {
   };
   return <RightPanelTabs {...props} />;
 }
+
+it("offers Move to main chats only for side chat tabs and promotes the chosen tab", async () => {
+  const environmentId = EnvironmentId.make("environment-local");
+  const parentThreadId = ThreadId.make("main");
+  const sideChat = makeThreadFixture({
+    environmentId,
+    id: ThreadId.make("side"),
+    title: "Side conversation",
+    lineage: {
+      parentThreadId,
+      rootThreadId: parentThreadId,
+      relationshipToParent: "fork",
+      sideChat: true,
+    },
+  });
+  const mainChat = makeThreadFixture({
+    environmentId,
+    id: parentThreadId,
+    title: "Main conversation",
+  });
+  const threadTab = (threadId: ThreadId): ThreadSurface => ({
+    id: `thread:${threadId}`,
+    kind: "thread",
+    threadId,
+  });
+  const sideTab = threadTab(sideChat.id);
+  const mainTab = threadTab(mainChat.id);
+  const onPromoteSideChat = vi.fn();
+  vi.mocked(useQuietThreadShell).mockImplementation(
+    (ref) => [sideChat, mainChat].find((shell) => shell.id === ref?.threadId) ?? null,
+  );
+
+  try {
+    await using screen = await render(
+      <RightPanelTabs
+        {...(panel(sideTab).props as RightPanelTabsProps)}
+        surfaces={[sideTab, mainTab, DIFF_SURFACE]}
+        onPromoteSideChat={onPromoteSideChat}
+      >
+        {null}
+      </RightPanelTabs>,
+    );
+    const move = page.getByRole("menuitem", { name: "Move to main chats" });
+    for (const name of [mainChat.title, "Diff"]) {
+      await userEvent.click(screen.getByRole("button", { name, exact: true }), { button: "right" });
+      await expect
+        .element(page.getByRole("menuitem", { name: "Close", exact: true }))
+        .toBeVisible();
+      expect(move.query()).toBeNull();
+      await userEvent.keyboard("{Escape}");
+    }
+
+    await userEvent.click(screen.getByRole("button", { name: sideChat.title, exact: true }), {
+      button: "right",
+    });
+    await userEvent.click(move);
+    expect(onPromoteSideChat).toHaveBeenCalledExactlyOnceWith(sideTab);
+  } finally {
+    vi.mocked(useQuietThreadShell).mockReset();
+    dismissContextMenu(false);
+  }
+});
 
 it("shows scroll arrows only when the panel tabs and add button cannot fit", async () => {
   const files: RightPanelSurface[] = ["architecture", "configuration", "implementation"].map(

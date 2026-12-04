@@ -673,9 +673,22 @@ export function threadHasUnfinishedWork(records: {
   );
 }
 
+function isPromotableSideChat(
+  thread: OrchestrationV2AppThread | null,
+): thread is OrchestrationV2AppThread {
+  return (
+    thread !== null &&
+    thread.deletedAt === null &&
+    thread.archivedAt === null &&
+    thread.lineage.sideChat === true &&
+    thread.lineage.relationshipToParent !== "subagent"
+  );
+}
+
 function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
   switch (command.type) {
     case "thread.create":
+    case "thread.side-chat.promote":
     case "thread.archive":
     case "thread.unarchive":
     case "thread.delete":
@@ -8835,10 +8848,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return;
     }
     // A scheduled fresh run is a side conversation, so it must not drop the fork's context.
-    const supersedesForkTransfer = freshContext && command.scheduledTaskId === undefined;
-    const pendingForkTransfer = supersedesForkTransfer
-      ? undefined
-      : pendingForkTransferForThread(projection);
+    const unresolvedFork = pendingForkTransferForThread(projection);
+    const promotedSideChat = projection.thread.lineage.sideChat === false;
+    const supersedesForkTransfer =
+      (freshContext && command.scheduledTaskId === undefined) ||
+      (promotedSideChat &&
+        unresolvedFork !== undefined &&
+        (yield* findThread(unresolvedFork.sourceThreadId))?.deletedAt !== null);
+    const pendingForkTransfer = supersedesForkTransfer ? undefined : unresolvedFork;
     const pendingMergeBackSourceThreadIds = new Set(
       pendingMergeBackTransfers.map((transfer) => transfer.sourceThreadId),
     );
@@ -9232,9 +9249,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: run,
       });
       yield* completeSourcePlan(now);
-      const supersededForkTransfer = supersedesForkTransfer
-        ? pendingForkTransferForThread(projection)
-        : undefined;
+      const supersededForkTransfer = supersedesForkTransfer ? unresolvedFork : undefined;
       if (supersededForkTransfer !== undefined) {
         yield* emitEvent(
           forkTransferSupersededEvent(
@@ -9383,8 +9398,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           sourceProjection.attempts.find((candidate) => candidate.id === sourceRun.activeAttemptId)
             ?.providerTurnId ??
           undefined);
+    // Promotion detaches the thread even before its first turn. The pending fork still carries
+    // the side chat's context when the source is available.
     const sideChatFork =
-      pendingForkTransfer !== undefined && projection.thread.lineage.sideChat === true;
+      pendingForkTransfer !== undefined &&
+      (projection.thread.lineage.sideChat === true || promotedSideChat);
     // Opened during the parent's first turn: the digest is the whole context.
     const sideChatWithoutSource =
       sideChatFork && pendingForkTransfer.sourcePoint.runId === undefined;
@@ -16864,6 +16882,48 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           },
         };
       }
+      case "thread.side-chat.promote": {
+        const thread = yield* findThread(command.threadId);
+        if (!isPromotableSideChat(thread)) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "Only an unarchived side chat can be moved to main chats.",
+          });
+        }
+        const now = yield* DateTime.now;
+        const emitEvent = emit(events, command);
+        yield* emitEvent({
+          type: "thread.metadata-updated",
+          threadId: thread.id,
+          providerInstanceId: thread.providerInstanceId,
+          occurredAt: now,
+          payload: {
+            ...thread,
+            lineage: {
+              parentThreadId: null,
+              relationshipToParent: null,
+              rootThreadId: thread.id,
+              sideChat: false,
+            },
+            // A run fork would inherit the former parent's visible timeline.
+            forkedFrom: null,
+            updatedAt: now,
+          },
+        });
+        for (const childId of cascadeIds) {
+          const child = yield* findThread(childId);
+          if (child === null || child.deletedAt !== null) continue;
+          yield* emitEvent({
+            type: "thread.metadata-updated",
+            threadId: child.id,
+            providerInstanceId: child.providerInstanceId,
+            occurredAt: now,
+            payload: { ...child, lineage: { ...child.lineage, rootThreadId: thread.id } },
+          });
+        }
+        break;
+      }
       case "thread.archive":
       case "thread.unarchive": {
         const parentArchivedAt = (yield* findThread(command.threadId))?.archivedAt ?? null;
@@ -17599,6 +17659,43 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
 
+  // Read each generation under its parent's lock so children added while waiting are included.
+  const dispatchSideChatPromotion = Effect.fnUntraced(function* (
+    command: Extract<OrchestrationV2ServerCommand, { type: "thread.side-chat.promote" }>,
+  ) {
+    const thread = yield* findThread(command.threadId);
+    const parentId = thread?.lineage.parentThreadId;
+    const descendantIds: ThreadId[] = [];
+    const lockFamily = (
+      pending: ReadonlyArray<ThreadId>,
+    ): ReturnType<typeof dispatchWithReceiptEffect> => {
+      const [next, ...rest] = pending;
+      if (next === undefined) return dispatchWithReceiptEffect(command, descendantIds);
+      return threadDispatch.withLock(
+        next,
+        Effect.gen(function* () {
+          if (next === command.threadId) {
+            if (!isPromotableSideChat(yield* findThread(next))) {
+              return yield* dispatchWithReceiptEffect(command);
+            }
+          } else {
+            descendantIds.push(next);
+          }
+          const children = yield* projectionStore
+            .listLineageChildThreadIds(next)
+            .pipe(
+              Effect.mapError(
+                (cause) => new OrchestratorProjectionError({ threadId: next, cause }),
+              ),
+            );
+          return yield* lockFamily([...rest, ...children]);
+        }),
+      );
+    };
+    const promote = lockFamily([command.threadId]);
+    return yield* parentId == null ? promote : threadDispatch.withLock(parentId, promote);
+  });
+
   // dispatchCommandWithReceipt owns the dispatch span; this wrapper selects the thread locks.
   const dispatchWithReceipt = Effect.fnUntraced(function* (command: OrchestrationV2ServerCommand) {
     // The latest stable run is the one with a checkpoint. Wait for a just-completed run's capture,
@@ -17616,6 +17713,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       yield* awaitLaunchWorktree(command.threadId);
     }
+    if (command.type === "thread.side-chat.promote")
+      return yield* dispatchSideChatPromotion(command);
     const dispatch = threadDispatch.withLock(
       commandThreadId(command),
       dispatchWithReceiptEffect(command),

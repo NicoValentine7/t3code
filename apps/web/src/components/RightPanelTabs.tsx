@@ -161,6 +161,9 @@ export interface RightPanelTabsProps {
   onOpenInMainView?: (
     surface: Extract<RightPanelSurface, { kind: "thread" | "linked-thread" }>,
   ) => void;
+  onPromoteSideChat?:
+    | ((surface: Extract<RightPanelSurface, { kind: "thread" }>) => void)
+    | undefined;
   onCloseOtherSurfaces: (surface: RightPanelSurface) => void;
   onCloseSurfacesToRight: (surface: RightPanelSurface) => void;
   onCloseAllSurfaces: () => void;
@@ -245,6 +248,7 @@ const SURFACE_UNAVAILABLE_HINTS = {
 
 type TabContextMenuAction =
   | "open-in-main-view"
+  | "promote-to-main-chat"
   | "rename"
   | "copy-path"
   | "duplicate"
@@ -993,7 +997,11 @@ interface RightPanelTabHandlers {
   onActivate: (surface: RightPanelSurface, extendSelection: boolean) => void;
   onClose: (surface: RightPanelSurface) => void;
   onAuxClick: (event: ReactMouseEvent, surface: RightPanelSurface) => void;
-  onContextMenu: (event: ReactMouseEvent, surface: RightPanelSurface) => void;
+  onContextMenu: (
+    event: ReactMouseEvent,
+    surface: RightPanelSurface,
+    canPromoteSideChat: boolean,
+  ) => void;
   onStartRename: (surfaceId: string) => void;
   onFinishRename: (surfaceId: string, title: string) => void;
 }
@@ -1070,6 +1078,11 @@ function RightPanelTab(
         ? sideChatShell.title
         : formatSubagentDisplayTitle(sideChatShell.title);
   const sideChatState = sideChatTabState(sideChatShell);
+  const canPromoteSideChat =
+    sideChatShell?.lineage.sideChat === true &&
+    sideChatShell.lineage.relationshipToParent !== "subagent" &&
+    sideChatShell.archivedAt === null &&
+    sideChatShell.deletedAt === null;
   const content = (
     <>
       <PanelTabCloseButton label={gt`Close ${{ title }}`} onClick={() => onClose(surface)}>
@@ -1179,7 +1192,7 @@ function RightPanelTab(
       onMouseDown={preventTabMiddleButtonDefault}
       onMouseUp={preventTabMiddleButtonDefault}
       onAuxClick={(event) => onAuxClick(event, surface)}
-      onContextMenu={(event) => onContextMenu(event, surface)}
+      onContextMenu={(event) => onContextMenu(event, surface, canPromoteSideChat)}
       {...listeners}
       ref={setNodeRef}
       style={{ transform: translation, transition }}
@@ -1397,7 +1410,11 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     action.onClick();
   };
 
-  const handleTabContextMenu = async (event: ReactMouseEvent, surface: RightPanelSurface) => {
+  const handleTabContextMenu = async (
+    event: ReactMouseEvent,
+    surface: RightPanelSurface,
+    canPromoteSideChat: boolean,
+  ) => {
     event.preventDefault();
     event.stopPropagation();
 
@@ -1410,6 +1427,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     const items: ContextMenuItem<TabContextMenuAction>[] = [];
     if ((surface.kind === "thread" || surface.kind === "linked-thread") && props.onOpenInMainView) {
       items.push({ id: "open-in-main-view", label: gt`Open in main view` });
+    }
+    if (surface.kind === "thread" && canPromoteSideChat && props.onPromoteSideChat) {
+      items.push({ id: "promote-to-main-chat", label: gt`Move to main chats` });
     }
     if (surface.kind === "device" && props.onRenameDevice)
       items.push({ id: "rename", label: gt`Rename` });
@@ -1467,6 +1487,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         if (surface.kind === "thread" || surface.kind === "linked-thread") {
           props.onOpenInMainView?.(surface);
         }
+        break;
+      case "promote-to-main-chat":
+        if (surface.kind === "thread" && canPromoteSideChat) props.onPromoteSideChat?.(surface);
         break;
       case "rename":
         setRenamingDevice(surface.id);
@@ -1531,8 +1554,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const onCloseTab = useStableCallback(props.onCloseSurface);
   const onTabAuxClick = useStableCallback(handleTabAuxClick);
   const onTabContextMenu = useStableCallback(
-    (event: ReactMouseEvent, surface: RightPanelSurface) => {
-      void handleTabContextMenu(event, surface);
+    (event: ReactMouseEvent, surface: RightPanelSurface, canPromoteSideChat: boolean) => {
+      void handleTabContextMenu(event, surface, canPromoteSideChat);
     },
   );
   const onStartRenameTab = useStableCallback((surfaceId: string) => setRenamingDevice(surfaceId));

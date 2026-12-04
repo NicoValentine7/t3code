@@ -79,6 +79,7 @@ import {
   AuthSourceControlWriteScope,
   AuthPreviewOperateScope,
   AuthTerminalOperateScope,
+  CommandId,
   missingWorkspacePath,
   WORKSPACE_MISSING_ERROR_CODE,
   type AssistantCitation,
@@ -197,6 +198,7 @@ import {
   selectActiveRightPanelSurface,
   selectThreadPanelOpen,
   selectThreadRightPanelState,
+  type ThreadSurface,
   useRightPanelStore,
 } from "../rightPanelStore";
 import { isPreviewSupportedInRuntime, useThreadPreviewState } from "../previewStateStore";
@@ -237,7 +239,7 @@ import { cn } from "~/lib/utils";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 import { toastManager } from "./ui/toast";
 import { projectScriptIdFromCommand } from "~/projectScripts";
-import { newMessageId } from "~/lib/utils";
+import { newMessageId, randomUUID } from "~/lib/utils";
 import {
   isInSideChatPane,
   resolveThreadOpenRoute,
@@ -3146,6 +3148,29 @@ export default function ChatView(props: ChatViewProps) {
                 : null;
   const openSideChatStable = useStableCallback(() => void sideChat.open());
   const openSurfaceInMainView = useOpenSurfaceInMainView(activeThreadRef);
+  const promoteSideChat = useAtomCommand(threadEnvironment.promoteSideChat);
+  const canPromoteSideChat = useAtomValue(
+    threadEnvironment.promoteSideChat.permissionAtom(environmentId, {
+      type: "thread.side-chat.promote",
+    }),
+  );
+  const promoteSideChatStable = useStableCallback(async (surface: ThreadSurface) => {
+    if (activeThreadRef === null) return;
+    const result = await promoteSideChat({
+      environmentId: activeThreadRef.environmentId,
+      input: {
+        type: "thread.side-chat.promote",
+        commandId: CommandId.make(randomUUID()),
+        threadId: surface.threadId,
+      },
+    });
+    if (result._tag !== "Success") return;
+    if (currentRouteThreadKeyRef.current === routeThreadKey) {
+      openSurfaceInMainView(surface);
+    } else {
+      useRightPanelStore.getState().closeSurface(activeThreadRef, surface.id);
+    }
+  });
   const sendSideChatStable = useStableCallback(sideChat.open);
   const { onConfirmRevertStable, onForkFromRunStable, onRevertTimelineTurnStable } =
     useTimelineRewind({
@@ -4387,6 +4412,7 @@ export default function ChatView(props: ChatViewProps) {
           onCloseSurface={closeRightPanelSurfaceStable}
           onCloseSelectedSurfaces={closeSelectedRightPanelSurfaces}
           onOpenInMainView={openSurfaceInMainView}
+          onPromoteSideChat={canPromoteSideChat ? promoteSideChatStable : undefined}
           onRenameDevice={(surfaceId, title) => {
             if (activeThreadRef)
               useRightPanelStore.getState().renameDevice(activeThreadRef, surfaceId, title);
