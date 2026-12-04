@@ -40,6 +40,10 @@ describe("fork updates", () => {
       "origin（NicoValentine7/t3code）へ push",
       "scripts/build-local-fork-mac.sh",
       "macOS の .app",
+      "アプリが起動中なら新しい .app をステージ",
+      "実行中のスレッドとサブエージェントがすべて処理を終えてアイドルになってから",
+      "バックグラウンドで正常終了を待ち、入れ替えて再起動します",
+      "強制終了はしません",
     ])
       expect(prompt).toContain(item);
     expect(
