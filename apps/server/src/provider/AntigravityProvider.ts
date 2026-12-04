@@ -222,8 +222,8 @@ interface AntigravityProviderOptions {
   /** Modes the last session advertised, saved because initialize alone does not report them. */
   readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   readonly rememberRuntimeModes?: (modes: ReadonlyArray<RuntimeMode>) => Effect.Effect<void>;
-  /** Last saved values, because the health check does not run a PATH agy and observes neither. */
-  readonly rememberedMetadata?: Pick<ServerProvider, "version" | "slashCommands">;
+  /** Last saved values while the provider checks availability and usage. */
+  readonly rememberedMetadata?: Pick<ServerProvider, "version" | "slashCommands" | "usageLimits">;
 }
 
 const RUNTIME_MODES_WITHOUT_AUTO = [
@@ -281,6 +281,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     supportsConversationRollback: true,
     supportsTextGeneration: false,
     workspaceSnapshots: [],
+    ...(options.rememberedMetadata?.usageLimits
+      ? { usageLimits: options.rememberedMetadata.usageLimits }
+      : {}),
   } satisfies ServerProviderDraft;
   const metadata = yield* SubscriptionRef.make<AntigravityProviderState>({
     draft: initialDraft,
@@ -482,6 +485,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     haveSettingsChanged: () => false,
     initialSnapshot: () => getSnapshot,
     checkProvider: checkProvider(),
+    invalidateUsageCache: resetUsage,
     enrichSnapshot: ({ publishSnapshot }) =>
       Stream.merge(
         SubscriptionRef.changes(metadata),
@@ -562,7 +566,12 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       return [draft.supportedRuntimeModes, next] as const;
     });
     yield* rememberRuntimeModes(previousModes, supportedRuntimeModes);
-    if (!before.draft.usageLimits || before.draft.usageLimits.unavailable) yield* refreshUsage();
+    if (!before.draft.usageLimits || before.draft.usageLimits.unavailable) {
+      if (before.draft.usageLimits?.unavailable !== undefined && options.clearUsage) {
+        yield* options.clearUsage;
+      }
+      yield* refreshUsage();
+    }
   });
 
   const onConfigOptionsUpdated = Effect.fn("AntigravityProvider.onConfigOptionsUpdated")(function* (

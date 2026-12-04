@@ -122,6 +122,41 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
     );
   });
 
+  it("hydrates usable cached limits for a provider that was not signed out", () => {
+    const driver = ProviderDriverKind.make("antigravity");
+    const limits = {
+      checkedAt: "2026-04-10T12:00:00.000Z",
+      windows: [{ id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 40 }],
+    } satisfies NonNullable<ServerProvider["usageLimits"]>;
+    const cachedProvider = makeProvider(driver, { usageLimits: limits });
+    const fallbackProvider = makeProvider(driver, { auth: { status: "unknown" } });
+    const hydrate = (cached: ServerProvider) =>
+      hydrateCachedProvider({ cachedProvider: cached, fallbackProvider });
+
+    assert.deepStrictEqual(hydrate(cachedProvider).usageLimits, limits);
+    assert.isFalse(
+      "usageLimits" in hydrate({ ...cachedProvider, auth: { status: "unauthenticated" } }),
+    );
+    assert.isFalse(
+      "usageLimits" in hydrate({ ...cachedProvider, usageLimits: { ...limits, windows: [] } }),
+    );
+    assert.isFalse(
+      "usageLimits" in
+        hydrate({
+          ...cachedProvider,
+          usageLimits: { ...limits, unavailable: { reason: "probeFailed" } },
+        }),
+    );
+    const freshLimits = { ...limits, checkedAt: "2026-04-11T00:00:00.000Z" };
+    assert.deepStrictEqual(
+      hydrateCachedProvider({
+        cachedProvider,
+        fallbackProvider: { ...fallbackProvider, usageLimits: freshLimits },
+      }).usageLimits,
+      freshLimits,
+    );
+  });
+
   it("ignores stale cached enabled state when the provider is now disabled", () => {
     const cachedCodex = makeProvider(CODEX_DRIVER, {
       checkedAt: "2026-04-10T12:00:00.000Z",

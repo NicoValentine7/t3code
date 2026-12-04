@@ -2399,6 +2399,32 @@ it.layer(
         );
       });
 
+      it("retains usable limits with the saved account through restart health checks", () => {
+        const limits = {
+          checkedAt: signedIn.checkedAt,
+          windows: [{ id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 40 }],
+        } satisfies NonNullable<ServerProvider["usageLimits"]>;
+        const previous = { ...signedIn, usageLimits: limits };
+        const merge = ProviderRegistry.mergeProviderSnapshot;
+
+        assert.deepStrictEqual(merge(previous, restartProbe).usageLimits, limits);
+        assert.isUndefined(
+          merge(previous, { ...restartProbe, auth: { status: "unauthenticated" } }).usageLimits,
+        );
+        const unavailable = {
+          ...limits,
+          windows: [],
+          unavailable: { reason: "probeFailed" },
+        } as const;
+        assert.isUndefined(
+          merge({ ...previous, usageLimits: unavailable }, restartProbe).usageLimits,
+        );
+        assert.deepStrictEqual(
+          merge(previous, { ...restartProbe, usageLimits: unavailable }).usageLimits,
+          unavailable,
+        );
+      });
+
       it("keeps scanned folders through health checks until Antigravity cannot run", () => {
         const scanned = ["/project", "/plain"].reduce<ServerProvider>(
           (provider, cwd) =>

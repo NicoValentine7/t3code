@@ -141,6 +141,8 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly enabled?: boolean;
     readonly safe?: boolean;
     readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
+    readonly clearUsage?: Effect.Effect<void>;
+    readonly rememberedMetadata?: Pick<ServerProvider, "version" | "slashCommands" | "usageLimits">;
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   } = {},
 ) {
@@ -158,6 +160,8 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
       stampIdentity: (snapshot) => Effect.succeed({ ...snapshot, instanceId, driver }),
       ...(options.auth ? { auth: options.auth } : {}),
       ...(options.probeUsage ? { probeUsage: options.probeUsage } : {}),
+      ...(options.clearUsage ? { clearUsage: options.clearUsage } : {}),
+      ...(options.rememberedMetadata ? { rememberedMetadata: options.rememberedMetadata } : {}),
       ...(options.rememberedRuntimeModes
         ? { rememberedRuntimeModes: options.rememberedRuntimeModes }
         : {}),
@@ -1146,6 +1150,79 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       yield* Deferred.succeed(readResult, limits);
       expect((yield* published)?.usageLimits).toEqual(limits);
     }),
+  );
+
+  it.effect("retains remembered usage limits through a failed probe after restart", () =>
+    Effect.gen(function* () {
+      const limits = {
+        checkedAt: "2026-10-09T12:00:00.000Z",
+        windows: [{ id: "3p-weekly", kind: "weekly", label: "Weekly", usedPercent: 40 }],
+      } satisfies ServerProviderUsageLimits;
+      const readResult = yield* Deferred.make<ServerProviderUsageLimits>();
+      const harness = yield* makeHarness({
+        rememberedMetadata: { version: "1.5.14", slashCommands: [], usageLimits: limits },
+        probeUsage: Deferred.await(readResult),
+      });
+      expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toEqual(limits);
+      yield* harness.initialize;
+      const healthyAfterProbe = yield* Deferred.make<void>();
+      yield* Ref.set(
+        harness.probe,
+        Deferred.succeed(healthyAfterProbe, undefined).pipe(Effect.as(initializeResult)),
+      );
+      yield* Deferred.succeed(readResult, {
+        checkedAt: "2026-10-09T12:01:00.000Z",
+        windows: [],
+        unavailable: { reason: "probeFailed" },
+      });
+      yield* Deferred.await(healthyAfterProbe);
+      expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toEqual(limits);
+    }),
+  );
+
+  it.effect.each(["session", "manual"] as const)(
+    "recovers from a stale signed-out hold on %s refresh",
+    (trigger) =>
+      Effect.gen(function* () {
+        const unavailable = {
+          checkedAt: "2026-10-09T12:00:00.000Z",
+          windows: [],
+          unavailable: { reason: "probeFailed" },
+        } satisfies ServerProviderUsageLimits;
+        const limits = {
+          checkedAt: "2026-10-09T12:01:00.000Z",
+          windows: [{ id: "3p-weekly", kind: "weekly", label: "Weekly", usedPercent: 40 }],
+        } satisfies ServerProviderUsageLimits;
+        const hold = yield* Ref.make(true);
+        const readAfterTrigger = yield* Deferred.make<ServerProviderUsageLimits>();
+        const triggering = yield* Ref.make(false);
+        const harness = yield* makeHarness({
+          clearUsage: Ref.set(hold, false),
+          probeUsage: Effect.gen(function* () {
+            const result = (yield* Ref.get(hold)) ? unavailable : limits;
+            if (yield* Ref.get(triggering)) yield* Deferred.succeed(readAfterTrigger, result);
+            return result;
+          }),
+        });
+        const failed = yield* harness.nextPublish(
+          (snapshot) => snapshot.usageLimits?.unavailable !== undefined,
+        );
+        yield* harness.initialize;
+        expect((yield* failed)?.usageLimits).toEqual(unavailable);
+        const recovered = yield* harness.nextPublish(
+          (snapshot) => (snapshot.usageLimits?.windows.length ?? 0) > 0,
+        );
+        yield* Ref.set(triggering, true);
+        if (trigger === "session") {
+          yield* harness.provider.onSessionStarted(started);
+        } else {
+          yield* (
+            harness.provider.snapshot.refreshUsage ?? Effect.die("Expected manual usage refresh")
+          );
+        }
+        expect(yield* Deferred.await(readAfterTrigger)).toEqual(limits);
+        expect((yield* recovered)?.usageLimits).toEqual(limits);
+      }),
   );
 
   it.effect("a quota read for the previous account is dropped after a new sign-in", () =>

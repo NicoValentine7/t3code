@@ -43,6 +43,7 @@ import {
   isCachedProviderCorrelated,
   orderProviderSnapshots,
   readProviderStatusCache,
+  usableCachedUsageLimits,
   resolveProviderStatusCachePath,
   writeProviderStatusCache,
 } from "./providerStatusCache.ts";
@@ -383,6 +384,10 @@ export const mergeProviderSnapshot = (
     return nextProvider;
   }
   const savedAccount = carrySavedAntigravityAccount(previousProvider, nextProvider);
+  const savedUsageLimits =
+    savedAccount !== undefined && nextProvider.usageLimits === undefined
+      ? usableCachedUsageLimits(previousProvider)
+      : undefined;
   const { message: _uncheckedMessage, ...nextWithoutMessage } = nextProvider;
   const models = mergeProviderModels(nextProvider, previousProvider.models, nextProvider.models);
   // Folder catalogs were compared with the old machine catalog, so every folder rescans.
@@ -409,6 +414,7 @@ export const mergeProviderSnapshot = (
   return {
     ...(savedAccount?.status === "ready" ? nextWithoutMessage : nextProvider),
     ...savedAccount,
+    ...(savedUsageLimits === undefined ? {} : { usageLimits: savedUsageLimits }),
     models,
     ...(retainsReadyCatalog(
       previousProvider,

@@ -60,6 +60,16 @@ export const isCachedProviderCorrelated = (input: {
   input.cachedProvider.instanceId === input.fallbackProvider.instanceId &&
   input.cachedProvider.driver === input.fallbackProvider.driver;
 
+export const usableCachedUsageLimits = (provider: ServerProvider) => {
+  const limits = provider.usageLimits;
+  return provider.auth.status !== "unauthenticated" &&
+    limits !== undefined &&
+    limits.unavailable === undefined &&
+    limits.windows.length > 0
+    ? limits
+    : undefined;
+};
+
 export const hydrateCachedProvider = (input: {
   readonly cachedProvider: ServerProvider;
   readonly fallbackProvider: ServerProvider;
@@ -76,6 +86,10 @@ export const hydrateCachedProvider = (input: {
   }
 
   const { message: _fallbackMessage, ...fallbackWithoutMessage } = input.fallbackProvider;
+  const cachedUsageLimits =
+    input.fallbackProvider.usageLimits === undefined
+      ? usableCachedUsageLimits(input.cachedProvider)
+      : undefined;
   const hydratedProvider: ServerProvider = {
     ...fallbackWithoutMessage,
     models: mergeProviderModels(input.fallbackProvider.models, input.cachedProvider.models),
@@ -86,6 +100,7 @@ export const hydrateCachedProvider = (input: {
     checkedAt: input.cachedProvider.checkedAt,
     slashCommands: input.cachedProvider.slashCommands,
     skills: input.cachedProvider.skills,
+    ...(cachedUsageLimits === undefined ? {} : { usageLimits: cachedUsageLimits }),
   };
 
   return input.cachedProvider.message

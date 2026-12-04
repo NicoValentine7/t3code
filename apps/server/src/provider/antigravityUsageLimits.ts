@@ -34,6 +34,7 @@ const VERSION_TIMEOUT = "5 seconds";
 const USAGE_PROBE_TIMEOUT = "30 seconds";
 const MAX_OUTPUT_BYTES = 512 * 1024;
 const CACHE_TTL_MS = 60_000;
+const SIGNED_OUT_HOLD_TTL_MS = 60_000;
 // Epoch-zero (`1970-01-01T00:00:00Z`) and pre-2000 values are sentinel timestamps for full pools.
 const MIN_VALID_RESET_MS = Date.UTC(2000, 0, 1);
 
@@ -275,13 +276,15 @@ function outputLooksSignedOut(output: string): boolean {
   return false;
 }
 
-function buildUsageCliEnv(
-  baseEnv: NodeJS.ProcessEnv,
-  profileDirectory: string | undefined,
-  isolatedHome: string | undefined,
-): Record<string, string> {
+function buildUsageCliEnv(input: {
+  readonly baseEnv: NodeJS.ProcessEnv;
+  readonly platform: NodeJS.Platform;
+  readonly profileDirectory: string | undefined;
+  readonly isolatedHome?: string | undefined;
+  readonly userHome?: string | undefined;
+}): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(baseEnv)) {
+  for (const [key, value] of Object.entries(input.baseEnv)) {
     if (value === undefined) continue;
     const upper = key.toUpperCase();
     if (
@@ -293,16 +296,25 @@ function buildUsageCliEnv(
     }
     env[key] = value;
   }
-  if (profileDirectory) {
-    env.GEMINI_HOME = profileDirectory;
+  if (input.profileDirectory) {
+    env.GEMINI_HOME = input.profileDirectory;
   }
+  const home = input.isolatedHome ?? input.userHome;
+  if (home) {
+    env.HOME = home;
+    env.USERPROFILE = home;
+  }
+  env.SSH_CONNECTION = "127.0.0.1 0 127.0.0.1 0";
+  env.BROWSER =
+    input.platform === "win32"
+      ? "cmd /c exit 1"
+      : input.platform === "darwin"
+        ? "/usr/bin/false"
+        : "false";
   // Root `agy -p /usage` ignores `GEMINI_HOME` when `HOME` is the host home; bind `HOME` to a
   // scoped temp dir symlinking `.gemini/antigravity-cli -> <profile>/antigravity-acp` and force
   // file-backed storage so probes stay isolated to the profile without touching token files.
-  if (isolatedHome) {
-    env.HOME = isolatedHome;
-    env.USERPROFILE = isolatedHome;
-    env.SSH_CONNECTION = "127.0.0.1 0 127.0.0.1 0";
+  if (input.isolatedHome) {
     env.AGY_ACP_FORCE_FILE_STORAGE = "1";
     env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE = "1";
   }
@@ -313,10 +325,13 @@ function buildUsageCliEnv(
   return env;
 }
 
+type CredentialMode = "isolated" | "user-home";
+
 export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(function* (input: {
   readonly authMethod: AntigravitySettings["authMethod"];
   readonly baseEnv: NodeJS.ProcessEnv;
   readonly profileDirectory?: string;
+  readonly userHome?: string;
   readonly resolveExecutable: Effect.Effect<AntigravityExecutable, AntigravityInstallationError>;
   readonly linkDirectory?: (
     target: string,
@@ -328,6 +343,14 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const platform = yield* HostProcess.Platform;
+  const trimmedUserHome = input.userHome?.trim();
+  const hasAlternateMode =
+    !!trimmedUserHome && (!!input.profileDirectory || trimmedUserHome !== input.baseEnv.HOME);
+  const usageEnv = {
+    baseEnv: input.baseEnv,
+    platform,
+    profileDirectory: input.profileDirectory,
+  };
   const linkDirectory =
     input.linkDirectory ??
     ((target: string, linkPath: string, type: "dir" | "junction") =>
@@ -337,7 +360,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   let cached: { readonly limits: ServerProviderUsageLimits; readonly cachedAt: number } | undefined;
   let verifiedVersion: { readonly path: string; readonly supported: boolean } | undefined;
   let latchedModelTurnPath: string | undefined;
-  let signedOutHoldPath: string | undefined;
+  let signedOutHold: { readonly path: string; readonly heldAt: number } | undefined;
+  let preferredMode: { readonly path: string; readonly mode: CredentialMode } | undefined;
 
   const checkVersion = Effect.fn("antigravityUsageLimits.checkVersion")(function* (
     executable: AntigravityExecutable,
@@ -413,7 +437,10 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       });
     }
 
-    if (signedOutHoldPath === executable.executablePath) {
+    if (
+      signedOutHold?.path === executable.executablePath &&
+      requestedAt - signedOutHold.heldAt < SIGNED_OUT_HOLD_TTL_MS
+    ) {
       return makeUnavailableUsageLimits({
         checkedAt,
         reason: "probeFailed",
@@ -421,7 +448,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       });
     }
 
-    const versionEnv = buildUsageCliEnv(input.baseEnv, input.profileDirectory, undefined);
+    const versionEnv = buildUsageCliEnv(usageEnv);
     const versionStatus = yield* checkVersion(executable, versionEnv);
     if (versionStatus === "unsupported") {
       return makeUnavailableUsageLimits({
@@ -439,133 +466,143 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     }
 
     const nullDevice = platform === "win32" ? "NUL" : "/dev/null";
-    const outcome = yield* Effect.scoped(
-      Effect.gen(function* () {
-        const cwd = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t3-antigravity-usage-",
+    const runAttempt = Effect.fn("antigravityUsageLimits.runAttempt")(function* (
+      mode: CredentialMode,
+    ) {
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-antigravity-usage-",
+      });
+      let isolatedHome: string | undefined;
+      if (mode === "isolated" && input.profileDirectory) {
+        isolatedHome = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-antigravity-home-",
         });
-        let isolatedHome: string | undefined;
-        if (input.profileDirectory) {
-          isolatedHome = yield* fileSystem.makeTempDirectoryScoped({
-            prefix: "t3-antigravity-home-",
-          });
-          yield* fileSystem.chmod(isolatedHome, 0o700).pipe(Effect.ignore);
-          const geminiDir = path.join(isolatedHome, ".gemini");
-          yield* fileSystem.makeDirectory(geminiDir, { recursive: true, mode: 0o700 });
-          const acpDir = path.join(input.profileDirectory, "antigravity-acp");
-          const acpStat = yield* fileSystem.stat(acpDir).pipe(Effect.option);
-          if (Option.isSome(acpStat) && acpStat.value.type === "Directory") {
-            const linkType = platform === "win32" ? "junction" : "dir";
-            const linked = yield* Effect.tryPromise({
-              try: () => linkDirectory(acpDir, path.join(geminiDir, "antigravity-cli"), linkType),
-              catch: () => "linkFailed" as const,
-            }).pipe(
-              Effect.as(true),
-              Effect.orElseSucceed(() => false),
-            );
-            if (!linked) {
-              return {
-                linkFailed: true as const,
-                stdout: "",
-                stderr: "",
-                modelTurnDetected: false,
-                interactiveSignIn: false,
-              };
-            }
+        yield* fileSystem.chmod(isolatedHome, 0o700).pipe(Effect.ignore);
+        const geminiDir = path.join(isolatedHome, ".gemini");
+        yield* fileSystem.makeDirectory(geminiDir, { recursive: true, mode: 0o700 });
+        const acpDir = path.join(input.profileDirectory, "antigravity-acp");
+        const acpStat = yield* fileSystem.stat(acpDir).pipe(Effect.option);
+        if (Option.isSome(acpStat) && acpStat.value.type === "Directory") {
+          const linkType = platform === "win32" ? "junction" : "dir";
+          const linked = yield* Effect.tryPromise({
+            try: () => linkDirectory(acpDir, path.join(geminiDir, "antigravity-cli"), linkType),
+            catch: () => "linkFailed" as const,
+          }).pipe(
+            Effect.as(true),
+            Effect.orElseSucceed(() => false),
+          );
+          if (!linked) {
+            return {
+              linkFailed: true as const,
+              stdout: "",
+              modelTurnDetected: false,
+              signedOut: false,
+            };
           }
         }
-        const env = buildUsageCliEnv(input.baseEnv, input.profileDirectory, isolatedHome);
-        const child = yield* spawner.spawn(
-          ChildProcess.make(
-            executable.executablePath,
-            [
-              "-p",
-              "/usage",
-              "--output-format",
-              "json",
-              "--print-timeout",
-              "20s",
-              "--log-file",
-              nullDevice,
-            ],
-            {
-              cwd,
-              env,
-              extendEnv: false,
-              shell: false,
-              stdin: "ignore",
-            },
-          ),
-        );
-        let interactiveSignIn = false;
-        let modelTurnDetected = false;
-        let stdoutBytes = 0;
-        const stdoutChunks: string[] = [];
-        const stdoutDecoder = new TextDecoder();
-        const collectStdout = child.stdout.pipe(
-          Stream.runForEach((chunk) =>
-            Effect.gen(function* () {
-              let truncated = false;
-              if (stdoutBytes + chunk.byteLength > MAX_OUTPUT_BYTES) {
-                truncated = true;
-              }
-              if (stdoutBytes < MAX_OUTPUT_BYTES) {
-                const slice =
-                  chunk.byteLength > MAX_OUTPUT_BYTES - stdoutBytes
-                    ? chunk.subarray(0, MAX_OUTPUT_BYTES - stdoutBytes)
-                    : chunk;
-                stdoutBytes += slice.byteLength;
-                stdoutChunks.push(stdoutDecoder.decode(slice, { stream: true }));
-              }
-              if (
-                !modelTurnDetected &&
-                (truncated || antigravityOutputShowsModelTurn(stdoutChunks.join("")))
-              ) {
-                modelTurnDetected = true;
-                if (readGeneration === generation) latchedModelTurnPath = executable.executablePath;
-                yield* child.kill({ forceKillAfter: "1 second" }).pipe(Effect.ignore);
-              }
-            }),
-          ),
-        );
-        let stderrBytes = 0;
-        const stderrChunks: string[] = [];
-        const decoder = new TextDecoder();
-        const collectStderr = child.stderr.pipe(
-          Stream.runForEach((chunk) =>
-            Effect.gen(function* () {
-              if (stderrBytes < MAX_OUTPUT_BYTES) {
-                const slice =
-                  chunk.byteLength > MAX_OUTPUT_BYTES - stderrBytes
-                    ? chunk.subarray(0, MAX_OUTPUT_BYTES - stderrBytes)
-                    : chunk;
-                stderrBytes += slice.byteLength;
-                stderrChunks.push(decoder.decode(slice, { stream: true }));
-              }
-              if (
-                !interactiveSignIn &&
-                stderrChunks.join("").includes(INTERACTIVE_SIGN_IN_MARKER)
-              ) {
-                interactiveSignIn = true;
-                yield* child.kill({ forceKillAfter: "1 second" }).pipe(Effect.ignore);
-              }
-            }),
-          ),
-        );
-        yield* Effect.all([collectStdout, collectStderr, child.exitCode.pipe(Effect.ignore)], {
-          concurrency: "unbounded",
-        });
-        stdoutChunks.push(stdoutDecoder.decode());
-        stderrChunks.push(decoder.decode());
-        return {
-          linkFailed: false as const,
-          stdout: stdoutChunks.join(""),
-          stderr: stderrChunks.join(""),
-          modelTurnDetected,
-          interactiveSignIn,
-        };
-      }),
-    );
+      }
+      const env = buildUsageCliEnv({
+        ...usageEnv,
+        isolatedHome,
+        userHome: mode === "user-home" ? trimmedUserHome : undefined,
+      });
+      const child = yield* spawner.spawn(
+        ChildProcess.make(
+          executable.executablePath,
+          [
+            "-p",
+            "/usage",
+            "--output-format",
+            "json",
+            "--print-timeout",
+            "20s",
+            "--log-file",
+            nullDevice,
+          ],
+          {
+            cwd,
+            env,
+            extendEnv: false,
+            shell: false,
+            stdin: "ignore",
+          },
+        ),
+      );
+      let interactiveSignIn = false;
+      let modelTurnDetected = false;
+      let stdoutBytes = 0;
+      const stdoutChunks: string[] = [];
+      const stdoutDecoder = new TextDecoder();
+      const collectStdout = child.stdout.pipe(
+        Stream.runForEach((chunk) =>
+          Effect.gen(function* () {
+            let truncated = false;
+            if (stdoutBytes + chunk.byteLength > MAX_OUTPUT_BYTES) {
+              truncated = true;
+            }
+            if (stdoutBytes < MAX_OUTPUT_BYTES) {
+              const slice =
+                chunk.byteLength > MAX_OUTPUT_BYTES - stdoutBytes
+                  ? chunk.subarray(0, MAX_OUTPUT_BYTES - stdoutBytes)
+                  : chunk;
+              stdoutBytes += slice.byteLength;
+              stdoutChunks.push(stdoutDecoder.decode(slice, { stream: true }));
+            }
+            if (
+              !modelTurnDetected &&
+              (truncated || antigravityOutputShowsModelTurn(stdoutChunks.join("")))
+            ) {
+              modelTurnDetected = true;
+              if (readGeneration === generation) latchedModelTurnPath = executable.executablePath;
+              yield* child.kill({ forceKillAfter: "1 second" }).pipe(Effect.ignore);
+            }
+          }),
+        ),
+      );
+      let stderrBytes = 0;
+      const stderrChunks: string[] = [];
+      const decoder = new TextDecoder();
+      const collectStderr = child.stderr.pipe(
+        Stream.runForEach((chunk) =>
+          Effect.gen(function* () {
+            if (stderrBytes < MAX_OUTPUT_BYTES) {
+              const slice =
+                chunk.byteLength > MAX_OUTPUT_BYTES - stderrBytes
+                  ? chunk.subarray(0, MAX_OUTPUT_BYTES - stderrBytes)
+                  : chunk;
+              stderrBytes += slice.byteLength;
+              stderrChunks.push(decoder.decode(slice, { stream: true }));
+            }
+            if (!interactiveSignIn && stderrChunks.join("").includes(INTERACTIVE_SIGN_IN_MARKER)) {
+              interactiveSignIn = true;
+              yield* child.kill({ forceKillAfter: "1 second" }).pipe(Effect.ignore);
+            }
+          }),
+        ),
+      );
+      yield* Effect.all([collectStdout, collectStderr, child.exitCode.pipe(Effect.ignore)], {
+        concurrency: "unbounded",
+      });
+      stdoutChunks.push(stdoutDecoder.decode());
+      stderrChunks.push(decoder.decode());
+      const stdout = stdoutChunks.join("");
+      return {
+        linkFailed: false as const,
+        stdout,
+        modelTurnDetected: modelTurnDetected || antigravityOutputShowsModelTurn(stdout),
+        signedOut:
+          interactiveSignIn ||
+          outputLooksSignedOut(stderrChunks.join("")) ||
+          outputLooksSignedOut(stdout),
+      };
+    }, Effect.scoped);
+
+    let mode = preferredMode?.path === executable.executablePath ? preferredMode.mode : "isolated";
+    let outcome = yield* runAttempt(mode);
+    if (outcome.signedOut && !outcome.modelTurnDetected && hasAlternateMode) {
+      mode = mode === "isolated" ? "user-home" : "isolated";
+      outcome = yield* runAttempt(mode);
+    }
 
     if (outcome.linkFailed) {
       return makeUnavailableUsageLimits({
@@ -575,7 +612,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       });
     }
 
-    if (outcome.modelTurnDetected || antigravityOutputShowsModelTurn(outcome.stdout)) {
+    if (outcome.modelTurnDetected) {
       if (readGeneration === generation) latchedModelTurnPath = executable.executablePath;
       return makeUnavailableUsageLimits({
         checkedAt,
@@ -584,12 +621,10 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       });
     }
 
-    if (
-      outcome.interactiveSignIn ||
-      outputLooksSignedOut(outcome.stderr) ||
-      outputLooksSignedOut(outcome.stdout)
-    ) {
-      if (readGeneration === generation) signedOutHoldPath = executable.executablePath;
+    if (outcome.signedOut) {
+      const heldAt = yield* Clock.currentTimeMillis;
+      if (readGeneration === generation)
+        signedOutHold = { path: executable.executablePath, heldAt };
       return makeUnavailableUsageLimits({
         checkedAt,
         reason: "probeFailed",
@@ -609,7 +644,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     const limits = makeUsageLimits({ checkedAt, windows });
     if (readGeneration === generation) {
       cached = { limits, cachedAt: requestedAt };
-      signedOutHoldPath = undefined;
+      signedOutHold = undefined;
+      preferredMode = { path: executable.executablePath, mode };
     }
     return limits;
   });
@@ -631,7 +667,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     probe,
     clear: Effect.sync(() => {
       cached = undefined;
-      signedOutHoldPath = undefined;
+      signedOutHold = undefined;
+      preferredMode = undefined;
       generation++;
     }),
   };

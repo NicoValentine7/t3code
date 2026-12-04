@@ -149,6 +149,12 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
         void scratch.startScratchThread(environmentId);
       },
       "chat.new": (event) => {
+        const autoEnvironmentId = scratch.autoThreadEnvironmentId(readRouteEnvironmentId());
+        if (autoEnvironmentId !== null) {
+          claim(event);
+          void scratch.startScratchThread(autoEnvironmentId);
+          return;
+        }
         const groups = readProjectGroups();
         if (
           !shouldCreateNewThreadInCurrentProject(

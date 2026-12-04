@@ -2,6 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { RegistryContext } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -21,6 +22,7 @@ import {
   usePrimaryEnvironmentId,
 } from "~/state/environments";
 import { projectEnvironment } from "~/state/projects";
+import { useProjects } from "~/state/entities";
 import { type NewThreadHandler, useNewThreadHandler } from "./useHandleNewThread";
 
 function reportScratchFailure(title: string, error: unknown) {
@@ -40,6 +42,7 @@ type ScratchEnvironment = Pick<EnvironmentPresentation, "connection" | "serverCo
 export function createScratchProjectActions(input: {
   readonly environments: () => Iterable<ScratchEnvironment>;
   readonly primaryEnvironmentId: () => EnvironmentId | null;
+  readonly projects?: () => ReadonlyArray<EnvironmentProject>;
   readonly registry: AtomRegistry.AtomRegistry;
   readonly handleNewThread: NewThreadHandler;
 }) {
@@ -62,10 +65,27 @@ export function createScratchProjectActions(input: {
     return offering.length === 1 ? (offering[0]?.environmentId ?? null) : null;
   };
 
+  const autoThreadEnvironmentId = (active: EnvironmentId | null): EnvironmentId | null => {
+    if (active === null) return scratchEnvironmentId(null);
+    return scratchWorkspaceRootFor(active) === null ? null : active;
+  };
+
   const openScratchProject = async (
     environmentId: EnvironmentId,
     failureTitle = m(msg("Could not start without a project")),
   ): Promise<EnvironmentProject | null> => {
+    const scratchRoot = scratchWorkspaceRootFor(environmentId);
+    if (scratchRoot !== null && input.projects !== undefined) {
+      const existing = input
+        .projects()
+        .find(
+          (project) =>
+            project.environmentId === environmentId &&
+            project.deletedAt === null &&
+            isScratchProject(project, scratchRoot),
+        );
+      if (existing !== undefined) return existing;
+    }
     const command = projectEnvironment.openScratch;
     const result = await runAtomCommand(
       input.registry,
@@ -91,17 +111,25 @@ export function createScratchProjectActions(input: {
     }
   };
 
-  return { scratchWorkspaceRootFor, scratchEnvironmentId, openScratchProject, startScratchThread };
+  return {
+    scratchWorkspaceRootFor,
+    scratchEnvironmentId,
+    autoThreadEnvironmentId,
+    openScratchProject,
+    startScratchThread,
+  };
 }
 
 export function useScratchProject() {
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const projects = useProjects();
   const registry = useContext(RegistryContext);
   const handleNewThread = useNewThreadHandler();
   return createScratchProjectActions({
     environments: () => environments,
     primaryEnvironmentId: () => primaryEnvironmentId,
+    projects: () => projects,
     registry,
     handleNewThread,
   });

@@ -116,7 +116,6 @@ export function DraftHeroHeadline({
   const activeProjectKey = activeProjectGroup?.projectKey ?? "";
   const hasResolvedProject = activeProjectTitle !== null;
   const canChooseProject = projectPickerEntries.length > 0;
-  const shouldShowProjectMenu = canChooseProject;
   const menuEntries = projectPickerEntries.filter(
     ({ targetProject }) =>
       !isScratchProject(targetProject, scratchWorkspaceRootFor(targetProject.environmentId)),
@@ -134,6 +133,12 @@ export function DraftHeroHeadline({
   const isScratchDraft =
     activeProject !== null &&
     isScratchProject(activeProject, scratchWorkspaceRootFor(activeProject.environmentId));
+  const shouldShowProjectMenu = canChooseProject || isScratchDraft;
+  const projectLabel = isScratchDraft
+    ? draftId !== null
+      ? gt({ context: "automatic project selection" })`Auto`
+      : gt`No project`
+    : (activeProjectTitle ?? gt`Choose a project`);
 
   // Pinning from a row keeps rows in place while the picker is open.
   const pickerItems: readonly PickerItem[] = useOrderWhileOpen(
@@ -226,15 +231,13 @@ export function DraftHeroHeadline({
           render={
             <ComboboxTrigger
               render={<InlineButton tone="picker" />}
+              aria-label={projectLabel}
               data-draft-project-trigger=""
               className="pointer-events-auto min-w-0 max-w-full align-baseline"
             />
           }
         >
-          <DraftProjectName
-            value={isScratchDraft ? gt`No project` : (activeProjectTitle ?? gt`Choose a project`)}
-            singleLine
-          />
+          <DraftProjectName value={projectLabel} singleLine />
         </TooltipTrigger>
         {activeProjectTitle && !isScratchDraft ? (
           <TooltipPopup side="top">{activeProjectTitle}</TooltipPopup>
@@ -371,11 +374,11 @@ export function DraftHeroHeadline({
           )}
         </h1>
       )}
-      {scratchWorkspaceRoot === null ? null : (
+      {!isScratchDraft && scratchWorkspaceRoot !== null ? (
         <p className="mt-2 flex h-6 w-full items-center justify-center text-sm">
-          {isScratchDraft ? projectSelector : orStartWithoutProject}
+          {orStartWithoutProject}
         </p>
-      )}
+      ) : null}
     </div>
   );
 }

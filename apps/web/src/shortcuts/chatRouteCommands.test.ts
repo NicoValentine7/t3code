@@ -7,6 +7,7 @@ import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import * as previewActions from "../components/preview/previewActionBus";
 import * as settings from "../hooks/useSettings";
 import * as storage from "../hooks/useLocalStorage";
+import * as scratchProjects from "../hooks/useScratchProject";
 import * as threadActions from "../lib/chatThreadActions";
 import * as entities from "../state/entities";
 import * as projectsState from "../state/projects";
@@ -30,7 +31,45 @@ function project(id: string): Project {
   };
 }
 
+const actualScratchActions = scratchProjects.createScratchProjectActions;
+
 describe("new thread commands", () => {
+  it("starts Cmd+N in scratch on the viewed environment", () => {
+    const remote = EnvironmentId.make("remote");
+    const startScratchThread = vi.fn(async () => {});
+    using _scratch = vi
+      .spyOn(scratchProjects, "createScratchProjectActions")
+      .mockImplementation((input) => ({
+        ...actualScratchActions({
+          ...input,
+          primaryEnvironmentId: () => EnvironmentId.make("local"),
+          environments: () =>
+            [EnvironmentId.make("local"), remote].map((environmentId) => ({
+              environmentId,
+              connection: { phase: "connected" },
+              serverConfig: { scratchWorkspaceRoot: "/scratch" },
+            })) as ReturnType<typeof input.environments>,
+        }),
+        startScratchThread,
+      }));
+    using _projects = vi
+      .spyOn(entities, "readProjects")
+      .mockReturnValue([project("active"), project("idle")]);
+    using openPicker = vi.spyOn(commandPalette, "openCommandPalette").mockImplementation(() => {});
+    using register = vi.spyOn(dispatcher, "registerCommands").mockReturnValue(() => {});
+    const router = {
+      state: { matches: [{ params: { environmentId: remote, threadId: "viewed" } }] },
+    } as unknown as AnyRouter;
+    using stack = new DisposableStack();
+    stack.defer(installChatRouteCommands(router));
+    const event = { preventDefault: vi.fn(), stopPropagation: vi.fn() } as unknown as KeyboardEvent;
+
+    register.mock.calls[0]![0]["chat.new"]!(event);
+
+    expect(startScratchThread).toHaveBeenCalledExactlyOnceWith(remote);
+    expect(openPicker).not.toHaveBeenCalled();
+  });
+
   it.each([
     { mode: "normal", count: 2, command: "chat.new", picker: true },
     { mode: "boring", count: 2, command: "chat.new", picker: true },

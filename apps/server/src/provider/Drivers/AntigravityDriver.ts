@@ -94,7 +94,11 @@ import {
 } from "@t3tools/provider-core/server/driver";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
-import { readProviderStatusCache, resolveProviderStatusCachePath } from "../providerStatusCache.ts";
+import {
+  readProviderStatusCache,
+  usableCachedUsageLimits,
+  resolveProviderStatusCachePath,
+} from "../providerStatusCache.ts";
 import { discoverAntigravitySkills, resolveAntigravityUserHome } from "./AntigravitySkills.ts";
 
 const DRIVER = ProviderDriverKind.make("antigravity");
@@ -257,7 +261,7 @@ export const AntigravityDriver: ProviderDriver<
       ),
       Effect.orElseSucceed(() => undefined),
     );
-    // The health check does not run a PATH agy, so start from the version and commands last saved.
+    // The health check does not run a PATH agy, so start from the last saved metadata.
     const cachedStatus = yield* resolveProviderStatusCachePath({
       cacheDir: host.paths.providerStatusCacheDir,
       instanceId,
@@ -266,12 +270,20 @@ export const AntigravityDriver: ProviderDriver<
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
     );
-    const rememberedMetadata =
+    const rememberedStatus =
       cachedStatus?.instanceId === instanceId &&
       cachedStatus.driver === DRIVER &&
       cachedStatus.auth.type === auth.authMethod
-        ? { version: cachedStatus.version, slashCommands: cachedStatus.slashCommands }
+        ? cachedStatus
         : undefined;
+    const rememberedUsageLimits = rememberedStatus && usableCachedUsageLimits(rememberedStatus);
+    const rememberedMetadata = rememberedStatus
+      ? {
+          version: rememberedStatus.version,
+          slashCommands: rememberedStatus.slashCommands,
+          ...(rememberedUsageLimits === undefined ? {} : { usageLimits: rememberedUsageLimits }),
+        }
+      : undefined;
     for (const directory of [
       directories.runtimeTemp,
       path.join(profileDirectory, "antigravity-acp", "tmp"),
@@ -754,6 +766,7 @@ export const AntigravityDriver: ProviderDriver<
       authMethod: auth.authMethod,
       baseEnv: processEnvironment,
       profileDirectory,
+      userHome,
       resolveExecutable: installation.resolve(settings.binaryPath, processEnvironment),
     }).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),

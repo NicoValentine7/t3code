@@ -9,13 +9,17 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import type * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as TestClock from "effect/testing/TestClock";
 
 import {
   antigravityCliUsageWindows,
   antigravityOutputShowsModelTurn,
   makeAntigravityUsageProbe,
 } from "./antigravityUsageLimits.ts";
+
+type ProbeEnvironment = NonNullable<ChildProcess.CommandOptions["env"]>;
 
 const SAMPLE_USAGE_STDOUT = JSON.stringify({
   conversation_id: "",
@@ -296,6 +300,7 @@ describe("makeAntigravityUsageProbe", () => {
         expect(calls[0]?.env.HOME).not.toBe("/tmp/host-user");
         expect(calls[0]?.env.USERPROFILE).toBe(calls[0]?.env.HOME);
         expect(calls[0]?.env.SSH_CONNECTION).toBe("127.0.0.1 0 127.0.0.1 0");
+        expect(calls[0]?.env.BROWSER).toBe("false");
         expect(calls[0]?.env.AGY_ACP_FORCE_FILE_STORAGE).toBe("1");
         expect(calls[0]?.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("1");
         expect(calls[0]?.env.GEMINI_API_KEY).toBeUndefined();
@@ -314,12 +319,17 @@ describe("makeAntigravityUsageProbe", () => {
       }),
   );
 
-  it.effect("kills child and holds off polling when agy asks for interactive sign-in", () =>
+  it.effect("kills interactive sign-in and retries after the signed-out hold expires", () =>
     Effect.gen(function* () {
       let spawns = 0;
       let killed = false;
-      const spawner = ChildProcessSpawner.make(() => {
+      let signedIn = false;
+      const spawner = ChildProcessSpawner.make((command) => {
+        if (command._tag !== "StandardCommand") return Effect.die("Expected StandardCommand");
+        expect(command.options.env?.BROWSER).toBe("cmd /c exit 1");
+        expect(command.options.env?.SSH_CONNECTION).toBe("127.0.0.1 0 127.0.0.1 0");
         spawns++;
+        if (signedIn) return Effect.succeed(makeMockHandle({ stdout: SAMPLE_USAGE_STDOUT }));
         return Effect.succeed(
           makeMockHandle({
             stderr:
@@ -353,15 +363,168 @@ describe("makeAntigravityUsageProbe", () => {
       expect(first.unavailable?.reason).toBe("probeFailed");
       expect(spawns).toBe(1);
 
-      // Hold suppresses further spawns until clear().
+      signedIn = true;
+      yield* TestClock.adjust("59 seconds");
       const second = yield* usage.probe;
       expect(second.unavailable?.reason).toBe("probeFailed");
       expect(spawns).toBe(1);
 
+      yield* TestClock.adjust("1 second");
+      expect((yield* usage.probe).windows).toHaveLength(4);
+      expect(spawns).toBe(2);
+
       yield* usage.clear;
       yield* usage.probe;
-      expect(spawns).toBe(2);
+      expect(spawns).toBe(3);
     }),
+  );
+
+  it.effect("falls back to the user home once and remembers it until cleared", () =>
+    Effect.gen(function* () {
+      const hostHome = "/tmp/keychain-user";
+      const calls: Array<ProbeEnvironment> = [];
+      let killed = false;
+      const spawner = ChildProcessSpawner.make((command) => {
+        if (command._tag !== "StandardCommand") return Effect.die("Expected StandardCommand");
+        const env = command.options.env ?? {};
+        calls.push(env);
+        return Effect.succeed(
+          env.HOME === hostHome
+            ? makeMockHandle({ stdout: SAMPLE_USAGE_STDOUT })
+            : makeMockHandle({
+                stderr: "Authentication required. Please visit the URL",
+                onKill: () => {
+                  killed = true;
+                },
+              }),
+        );
+      });
+      const usage = yield* makeAntigravityUsageProbe({
+        authMethod: "oauth-personal",
+        profileDirectory: "/tmp/t3-profile",
+        userHome: `  ${hostHome}  `,
+        baseEnv: {
+          HOME: hostHome,
+          BROWSER: "open",
+          AGY_ACP_FORCE_FILE_STORAGE: "1",
+          AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
+        },
+        resolveExecutable: Effect.succeed({
+          executablePath: "/opt/agy",
+          source: "managed",
+          version: "1.5.14",
+          managedVersionDirectory: null,
+        }),
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            Layer.succeed(HostProcess.Platform, "darwin"),
+          ),
+        ),
+      );
+
+      expect((yield* usage.probe).windows).toHaveLength(4);
+      expect(killed).toBe(true);
+      expect(calls.map((env) => env.HOME)).toEqual([expect.any(String), hostHome]);
+      expect(calls[0]?.HOME).not.toBe(hostHome);
+      for (const env of calls) {
+        expect(env.BROWSER).toBe("/usr/bin/false");
+        expect(env.SSH_CONNECTION).toBe("127.0.0.1 0 127.0.0.1 0");
+        expect(env.GEMINI_HOME).toBe("/tmp/t3-profile");
+      }
+      expect(calls[1]?.USERPROFILE).toBe(hostHome);
+      expect(calls[1]?.AGY_ACP_FORCE_FILE_STORAGE).toBeUndefined();
+      expect(calls[1]?.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBeUndefined();
+
+      yield* TestClock.adjust("60 seconds");
+      expect((yield* usage.probe).windows).toHaveLength(4);
+      expect(calls.slice(2).map((env) => env.HOME)).toEqual([hostHome]);
+      yield* usage.clear;
+      expect((yield* usage.probe).windows).toHaveLength(4);
+      expect(calls.slice(3).map((env) => env.HOME)).toEqual([expect.any(String), hostHome]);
+      expect(calls[3]?.HOME).not.toBe(hostHome);
+    }),
+  );
+
+  it.effect.each([undefined, "/tmp/base-home", "/tmp/keychain-user"])(
+    "only retries signed-out probes without a profile when the home differs from %s",
+    (baseHome) =>
+      Effect.gen(function* () {
+        const hostHome = "/tmp/keychain-user";
+        const homes: Array<ProbeEnvironment["HOME"]> = [];
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (command._tag !== "StandardCommand") return Effect.die("Expected StandardCommand");
+          const home = command.options.env?.HOME;
+          homes.push(home);
+          return Effect.succeed(
+            homes.length === 1
+              ? makeMockHandle({ stdout: "Not logged in" })
+              : makeMockHandle({ stdout: SAMPLE_USAGE_STDOUT }),
+          );
+        });
+        const usage = yield* makeAntigravityUsageProbe({
+          authMethod: "oauth-personal",
+          baseEnv: { HOME: baseHome },
+          userHome: hostHome,
+          resolveExecutable: Effect.succeed({
+            executablePath: "/opt/agy",
+            source: "managed",
+            version: "1.5.14",
+            managedVersionDirectory: null,
+          }),
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              NodeServices.layer,
+              Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+              Layer.succeed(HostProcess.Platform, "linux"),
+            ),
+          ),
+        );
+        const result = yield* usage.probe;
+        if (baseHome === hostHome) {
+          expect(result.unavailable?.reason).toBe("probeFailed");
+          expect(homes).toEqual([baseHome]);
+        } else {
+          expect(result.windows).toHaveLength(4);
+          expect(homes).toEqual([baseHome, hostHome]);
+        }
+      }),
+  );
+
+  it.effect.each(["", "invalid JSON"])(
+    "does not fall back after a non-authentication failure (%j)",
+    (stdout) =>
+      Effect.gen(function* () {
+        let spawns = 0;
+        const spawner = ChildProcessSpawner.make(() => {
+          spawns++;
+          return Effect.succeed(makeMockHandle({ stdout }));
+        });
+        const usage = yield* makeAntigravityUsageProbe({
+          authMethod: "oauth-personal",
+          baseEnv: {},
+          userHome: "/tmp/keychain-user",
+          resolveExecutable: Effect.succeed({
+            executablePath: "/opt/agy",
+            source: "managed",
+            version: "1.5.14",
+            managedVersionDirectory: null,
+          }),
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              NodeServices.layer,
+              Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+              Layer.succeed(HostProcess.Platform, "linux"),
+            ),
+          ),
+        );
+        expect((yield* usage.probe).unavailable?.reason).toBe("probeFailed");
+        expect(spawns).toBe(1);
+      }),
   );
 
   it.effect("latches off permanently for a binary that executes /usage as a model turn", () =>
@@ -371,6 +534,7 @@ describe("makeAntigravityUsageProbe", () => {
         spawns++;
         return Effect.succeed(
           makeMockHandle({
+            stderr: "Not logged in",
             stdout: JSON.stringify({
               status: "SUCCESS",
               conversation_id: "billed-conv-1",
@@ -383,6 +547,7 @@ describe("makeAntigravityUsageProbe", () => {
       const usage = yield* makeAntigravityUsageProbe({
         authMethod: "oauth-personal",
         baseEnv: {},
+        userHome: "/tmp/keychain-user",
         resolveExecutable: Effect.succeed({
           executablePath: "/opt/agy",
           source: "managed",

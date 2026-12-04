@@ -502,6 +502,14 @@ const handlers: Record<string, (input: never) => unknown> = {
       pendingAssetUrls.push(reply);
       return Deferred.await(reply);
     }),
+  [WS_METHODS.projectsEnsureScratch]: () => {
+    const scratch = projects.find(
+      ({ workspaceRoot }) => workspaceRoot === serverConfig().scratchWorkspaceRoot,
+    );
+    return scratch
+      ? Effect.succeed({ projectId: scratch.id })
+      : Effect.die(new Error("The fake environment has no seeded scratch project."));
+  },
   [WS_METHODS.subscribeTerminalMetadata]: () =>
     subscribe<TerminalMetadataStreamEvent>([{ type: "snapshot", terminals: [] }], (queue) => {
       terminalMetadataSubscriber = queue;
@@ -635,6 +643,7 @@ export function installFakeEnvironment(
     readonly acceptCommands?: boolean;
     readonly keybindings?: ResolvedKeybindingsConfig;
     readonly extraProjects?: ReadonlyArray<Pick<OrchestrationProjectShell, "id" | "title">>;
+    readonly scratchWorkspaceRoot?: string;
     /** Commands left unanswered even when accepting, until `rejectPendingCommand`. */
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     readonly providers?: ReadonlyArray<unknown>;
@@ -647,6 +656,9 @@ export function installFakeEnvironment(
       fixtures.some((thread) => (thread.issues?.length ?? 0) > 0),
     ),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
+    ...(options?.scratchWorkspaceRoot
+      ? { scratchWorkspaceRoot: options.scratchWorkspaceRoot }
+      : {}),
   };
   dispatched = [];
   acceptCommands = options?.acceptCommands === true;
