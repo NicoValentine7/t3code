@@ -3,6 +3,15 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$PWD/node_modules/.bin:$PATH"
 export T3CODE_DESKTOP_UPDATE_REPOSITORY=pingdotgg/t3code
+
+auto_restart=true
+for arg in "$@"; do
+  case "$arg" in
+    --no-restart) auto_restart=false ;;
+    --restart) auto_restart=true ;;
+  esac
+done
+
 mkdir -p release
 output=$(mktemp -d "$PWD/release/local-fork.XXXXXX")
 # electron-builder writes app-update.yml before signing only for zip and dmg targets.
@@ -28,13 +37,40 @@ rm -rf "$HOME/Library/Caches/t3code-updater"
 install_target="$HOME/Applications/T3 Code Fork.app"
 stage_target="$HOME/Applications/T3 Code Fork (Next).app"
 mkdir -p "$HOME/Applications"
+
+is_running=false
 if pgrep -f "$install_target/Contents/MacOS/" >/dev/null 2>&1; then
+  is_running=true
+fi
+
+if [[ "$is_running" == true ]]; then
   rm -rf "$stage_target"
   ditto "${apps[0]}" "$stage_target"
-  printf 'Built fork (staged because %s is running): %s\n' "$install_target" "$stage_target"
+  if [[ "$auto_restart" == true ]]; then
+    nohup bash -c '
+      sleep 2
+      osascript -e "tell application \"T3 Code Fork\" to quit" >/dev/null 2>&1 || true
+      for _ in $(seq 1 20); do
+        pgrep -f "$1/Contents/MacOS/" >/dev/null 2>&1 || break
+        sleep 0.5
+      done
+      pkill -f "$1/Contents/MacOS/" >/dev/null 2>&1 || true
+      sleep 0.5
+      rm -rf "$1"
+      mv "$2" "$1"
+      open "$1"
+    ' _ "$install_target" "$stage_target" >/dev/null 2>&1 &
+    printf 'Scheduled auto-restart swap for %s (from %s)\n' "$install_target" "$stage_target"
+  else
+    printf 'Built fork (staged because %s is running): %s\n' "$install_target" "$stage_target"
+  fi
 else
   rm -rf "$install_target" "$stage_target"
   ditto "${apps[0]}" "$install_target"
   printf 'Installed fork: %s\n' "$install_target"
+  if [[ "$auto_restart" == true ]]; then
+    open "$install_target" >/dev/null 2>&1 || true
+    printf 'Launched fork: %s\n' "$install_target"
+  fi
 fi
 printf 'Built fork: %s\n' "${apps[0]}"
