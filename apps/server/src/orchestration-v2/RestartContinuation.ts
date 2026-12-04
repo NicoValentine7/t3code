@@ -72,7 +72,8 @@ export function restartContinuationBlocked(
       request.kind !== "auth_refresh" &&
       request.responseCapability.type !== "message" &&
       (request.status === "pending" ||
-        ((request.status === "expired" || request.status === "cancelled") &&
+        (request.kind === "user_input" &&
+          (request.status === "expired" || request.status === "cancelled") &&
           request.responseCapability.type === "not_resumable" &&
           turn !== undefined &&
           turn.id === request.providerTurnId)),
