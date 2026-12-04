@@ -109,6 +109,9 @@ import { environmentServerConfigsAtom, serverEnvironment } from "../../state/ser
 import { useAtomCommand } from "../../state/use-atom-command";
 import { threadEnvironment } from "../../state/threads";
 import { vcsEnvironment } from "../../state/vcs";
+import { filesystemEnvironment } from "../../state/filesystem";
+import { projectEnvironment } from "../../state/projects";
+import { readProject } from "../../state/entities";
 import { runMobileComposerTransition } from "./draftHeroTransition";
 import { useClientSettingsHydrated } from "../../hooks/useSettings";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -119,6 +122,7 @@ import {
   loadBalancingSendWarning,
   multipleModelSendBlock,
   referencedThreadContexts,
+  resolveScratchSendProject,
 } from "./composerSend.logic";
 import { useMultipleModelSend } from "./useMultipleModelSend";
 import type { SideChatMessage } from "./useSideChat";
@@ -414,6 +418,18 @@ export function useComposerSend(input: ComposerSendInput) {
   const refreshLocalStatus = useAtomCommand(vcsEnvironment.refreshLocalStatusForPicker, {
     reportFailure: false,
   });
+  const routePrompt = useAtomCommand(projectEnvironment.routePrompt, {
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const moveThreadWorkspace = useAtomCommand(projectEnvironment.moveThreadWorkspace, {
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const readLayoutCommands = useAtomCommand(filesystemEnvironment.readLayoutCommands, {
+    reportFailure: false,
+    reportDefect: false,
+  });
   const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
   const clearComposerDraftContent = useComposerDraftStore((store) => store.clearComposerContent);
   const sendToMultipleModels = useMultipleModelSend({
@@ -442,6 +458,36 @@ export function useComposerSend(input: ComposerSendInput) {
     respondingRequestIdsRef.current = respondingRequestIds;
   }, [pendingApprovals, respondingRequestIds]);
 
+  const reportDraftChangedBeforeSend = () => {
+    if (currentRouteThreadKeyRef.current !== routeThreadKey || !activeThread) return;
+    setThreadError(
+      activeThread.id,
+      m(msg("Draft changed while preparing this message. Review it and send again.")),
+    );
+  };
+  const waitBeforeSend = async <T>(pending: Promise<T>) => {
+    const finishWatching = watchComposerSendEdits(composerDraftTarget);
+    const fanoutSelectionsAtom = draftFanoutSelectionsAtom(routeThreadKey);
+    const fanoutSelections = appAtomRegistry.get(fanoutSelectionsAtom);
+    sendInFlightRef.current = true;
+    const result = await pending
+      .catch((error: unknown) => {
+        finishWatching();
+        return Promise.reject(error);
+      })
+      .finally(() => {
+        sendInFlightRef.current = false;
+      });
+    const watchedStatus = finishWatching();
+    const draftStatus =
+      watchedStatus === "ready" &&
+      !Equal.equals(fanoutSelections, appAtomRegistry.get(fanoutSelectionsAtom))
+        ? "edited"
+        : watchedStatus;
+    const sameRoute = currentRouteThreadKeyRef.current === routeThreadKey;
+    if (draftStatus === "edited") reportDraftChangedBeforeSend();
+    return { result, draftReady: draftStatus === "ready", sameRoute };
+  };
   const onSend = async (
     e?: { preventDefault: () => void },
     dispatchMode: ComposerDispatchMode = "auto",
@@ -1027,15 +1073,116 @@ export function useComposerSend(input: ComposerSendInput) {
       environmentContexts: composerEnvironmentContextsSnapshot,
       messageText: messageTextForSend,
     } = sendSnapshot;
+    let effectiveProject = activeProject;
+    let effectiveSendEnvMode = sendEnvMode;
+    let effectiveBranch = activeThreadBranch;
+    let effectiveWorktreePath = activeThread.worktreePath;
+    let routedProject = false;
+    if (activeProjectIsScratch) {
+      const drafts = useComposerDraftStore.getState();
+      const draftBeforeRouting = draftId === null ? null : drafts.getDraftSession(draftId);
+      const { result: destination, draftReady } = await waitBeforeSend(
+        resolveScratchSendProject({
+          activeProjectIsScratch,
+          isLocalDraftThread,
+          activeMessageCount,
+          specialSend:
+            Boolean(directAnnotation) || multipleModelSelections !== null || sendQueuesBehindSetup,
+          request: { prompt: promptAtSend, modelSelection: ctxSelectedModelSelection },
+          routePrompt: async (input) => {
+            const result = await routePrompt(
+              { environmentId, input },
+              { signal: AbortSignal.timeout(4_500) },
+            );
+            return result._tag === "Success" ? result.value : null;
+          },
+          readProject: (projectId) =>
+            projectId === activeProject.id
+              ? null
+              : readProject(scopeProjectRef(environmentId, projectId)),
+        }),
+      );
+      if (!draftReady) return;
+      if (destination !== null) {
+        const project = destination.project;
+        const target = scopeProjectRef(environmentId, project.id);
+        const { result: baseBranch, draftReady: workspaceReady } = await waitBeforeSend(
+          (async () => {
+            if (destination.workspaceMode !== "worktree") return null;
+            const signal = AbortSignal.timeout(4_000);
+            const [status, layout] = await Promise.all([
+              refreshLocalStatus(
+                { environmentId, input: { cwd: project.workspaceRoot } },
+                { signal },
+              ),
+              readLayoutCommands({ environmentId, input: { projectId: project.id } }, { signal }),
+            ]);
+            // An automatic route can use a worktree only when it needs no approval.
+            if (
+              status._tag !== "Success" ||
+              !status.value.isRepo ||
+              layout._tag !== "Success" ||
+              layout.value.commands.some((command) => !command.approved)
+            )
+              return null;
+            return readWorktreeBaseBranch(project) || status.value.refName || "HEAD";
+          })().catch(() => null),
+        );
+        if (!workspaceReady) return;
+
+        const envMode = baseBranch === null ? "local" : "worktree";
+        if (isLocalDraftThread) {
+          const store = useComposerDraftStore.getState();
+          if (
+            draftId === null ||
+            draftBeforeRouting === null ||
+            store.getDraftSession(draftId) !== draftBeforeRouting
+          ) {
+            reportDraftChangedBeforeSend();
+            return;
+          }
+          store.setDraftThreadContext(draftId, {
+            projectRef: target,
+            branch: baseBranch,
+            envMode,
+            startFromOrigin: false,
+            workspaceExplicit: true,
+          });
+          routedProject = true;
+        } else {
+          const { result: moved, draftReady: moveReady } = await waitBeforeSend(
+            moveThreadWorkspace({
+              environmentId,
+              input: {
+                threadId: threadIdForSend,
+                target: { type: "project", projectId: project.id },
+                onlyIfEmptyScratch: true,
+              },
+            })
+              .then((result) => result._tag === "Success")
+              .catch(() => false),
+          );
+          if (!moveReady) return;
+          routedProject = moved;
+        }
+        if (routedProject) {
+          effectiveProject = project;
+          effectiveSendEnvMode = envMode;
+          effectiveBranch = baseBranch;
+          effectiveWorktreePath = null;
+        }
+      }
+    }
+    const effectiveProjectIsScratch = activeProjectIsScratch && !routedProject;
     // Until Git status loads the folder counts as a repository, which would refuse a plain
     // folder's worktree send for want of a base branch, so ask once before deciding.
-    let projectIsGitRepo = knownIsGitRepo ?? true;
+    let projectIsGitRepo = routedProject ? effectiveBranch !== null : (knownIsGitRepo ?? true);
     if (
       knownIsGitRepo === undefined &&
-      sendEnvMode === "worktree" &&
-      !activeThreadBranch &&
-      !activeThread.worktreePath &&
-      !activeProjectIsScratch
+      effectiveSendEnvMode === "worktree" &&
+      !effectiveBranch &&
+      !effectiveWorktreePath &&
+      !effectiveProjectIsScratch
     ) {
       const draftBeforeStatus = useComposerDraftStore
         .getState()
@@ -1043,7 +1190,7 @@ export function useComposerSend(input: ComposerSendInput) {
       sendInFlightRef.current = true;
       const status = await refreshLocalStatus({
         environmentId,
-        input: { cwd: activeProject.workspaceRoot },
+        input: { cwd: effectiveProject.workspaceRoot },
       }).finally(() => {
         sendInFlightRef.current = false;
       });
@@ -1072,12 +1219,12 @@ export function useComposerSend(input: ComposerSendInput) {
       sendQueuesBehindSetup,
       isServerThread,
       activeMessageCount,
-      sendEnvMode,
-      worktreePath: activeThread.worktreePath,
-      activeThreadBranch,
+      sendEnvMode: effectiveSendEnvMode,
+      worktreePath: effectiveWorktreePath,
+      activeThreadBranch: effectiveBranch,
       projectIsGitRepo,
-      plainProjectBaseBranch: readWorktreeBaseBranch(activeProject),
-      isScratchProject: activeProjectIsScratch,
+      plainProjectBaseBranch: readWorktreeBaseBranch(effectiveProject),
+      isScratchProject: effectiveProjectIsScratch,
       resumeCompactionTokens,
       keepFullHistory,
       phase,
@@ -1094,7 +1241,7 @@ export function useComposerSend(input: ComposerSendInput) {
     // A project may set its worktrees up with its own commands, which run only once a person
     // has approved their text. Asking takes as long as the user does, so the draft is compared
     // across it like any other wait before a send.
-    if (baseBranchForWorktree || multipleModelSelections !== null) {
+    if (!routedProject && (baseBranchForWorktree || multipleModelSelections !== null)) {
       const draftBeforeApproval = useComposerDraftStore
         .getState()
         .getComposerDraft(composerDraftTarget);
@@ -1112,8 +1259,8 @@ export function useComposerSend(input: ComposerSendInput) {
       }
       const layoutApproval = await ensureWorktreeLayoutApproved({
         environmentId,
-        projectId: activeProject.id,
-        projectTitle: activeProject.title,
+        projectId: effectiveProject.id,
+        projectTitle: effectiveProject.title,
       }).finally(() => {
         sendInFlightRef.current = false;
         if (showsWait && isCurrentRouteThread()) resetLocalDispatch();
@@ -1458,8 +1605,8 @@ export function useComposerSend(input: ComposerSendInput) {
     if (multipleModelSelections !== null) {
       await sendToMultipleModels({
         threadId: threadIdForSend,
-        project: activeProject,
-        branch: activeThreadBranch!,
+        project: effectiveProject,
+        branch: effectiveBranch!,
         selections: multipleModelSelections,
         targets: multipleTargets,
         sendSnapshot,
@@ -1597,13 +1744,13 @@ export function useComposerSend(input: ComposerSendInput) {
               ...(isLocalDraftThread
                 ? {
                     createThread: {
-                      projectId: activeProject.id,
+                      projectId: effectiveProject.id,
                       title,
                       modelSelection: threadCreateModelSelection,
                       runtimeMode,
                       interactionMode: DEFAULT_INTERACTION_MODE,
-                      branch: activeThreadBranch,
-                      worktreePath: activeThread.worktreePath,
+                      branch: effectiveBranch,
+                      worktreePath: effectiveWorktreePath,
                       createdAt: activeThread.createdAt,
                     },
                   }
@@ -1611,10 +1758,12 @@ export function useComposerSend(input: ComposerSendInput) {
               ...(baseBranchForWorktree
                 ? {
                     prepareWorktree: {
-                      projectCwd: activeProject.workspaceRoot,
+                      projectCwd: effectiveProject.workspaceRoot,
                       baseBranch: baseBranchForWorktree,
-                      ...(startFromOrigin ? { startFromOrigin: true } : {}),
-                      ...(worktreeRepositories ? { repositories: worktreeRepositories } : {}),
+                      ...(!routedProject && startFromOrigin ? { startFromOrigin: true } : {}),
+                      ...(!routedProject && worktreeRepositories
+                        ? { repositories: worktreeRepositories }
+                        : {}),
                     },
                     runSetupScript: true,
                   }
@@ -1662,11 +1811,11 @@ export function useComposerSend(input: ComposerSendInput) {
         try {
           backgroundDraftOpened = Boolean(
             await handleNewThread(
-              scopeProjectRef(activeProject.environmentId, activeProject.id),
+              scopeProjectRef(effectiveProject.environmentId, effectiveProject.id),
               resolveBackgroundDraftWorkspaceOptions({
-                envMode: sendEnvMode,
-                branch: activeThreadBranch,
-                startFromOrigin,
+                envMode: effectiveSendEnvMode,
+                branch: effectiveBranch,
+                startFromOrigin: !routedProject && startFromOrigin,
               }),
             ),
           );
@@ -1691,7 +1840,7 @@ export function useComposerSend(input: ComposerSendInput) {
             environmentId,
             input: {
               instanceId: ctxSelectedModelSelection.instanceId,
-              cwd: activeThread.worktreePath ?? activeProject.workspaceRoot,
+              cwd: effectiveWorktreePath ?? effectiveProject.workspaceRoot,
               fresh: true,
             },
           });
@@ -1927,36 +2076,6 @@ export function useComposerSend(input: ComposerSendInput) {
   };
 
   const onSendLatest = useStableCallback(onSend);
-  const reportDraftChangedBeforeSend = () => {
-    if (currentRouteThreadKeyRef.current !== routeThreadKey || !activeThread) return;
-    setThreadError(
-      activeThread.id,
-      m(msg("Draft changed while preparing this message. Review it and send again.")),
-    );
-  };
-  const waitBeforeSend = async <T>(pending: Promise<T>) => {
-    const finishWatching = watchComposerSendEdits(composerDraftTarget);
-    const fanoutSelectionsAtom = draftFanoutSelectionsAtom(routeThreadKey);
-    const fanoutSelections = appAtomRegistry.get(fanoutSelectionsAtom);
-    sendInFlightRef.current = true;
-    const result = await pending
-      .catch((error: unknown) => {
-        finishWatching();
-        return Promise.reject(error);
-      })
-      .finally(() => {
-        sendInFlightRef.current = false;
-      });
-    const watchedStatus = finishWatching();
-    const draftStatus =
-      watchedStatus === "ready" &&
-      !Equal.equals(fanoutSelections, appAtomRegistry.get(fanoutSelectionsAtom))
-        ? "edited"
-        : watchedStatus;
-    const sameRoute = currentRouteThreadKeyRef.current === routeThreadKey;
-    if (draftStatus === "edited") reportDraftChangedBeforeSend();
-    return { result, draftReady: draftStatus === "ready", sameRoute };
-  };
   const sendWithEnvironmentRefresh = async (...args: Parameters<typeof onSend>) => {
     const refresh =
       args[3] || sendInFlightRef.current || readPendingEnvironmentChange() !== null

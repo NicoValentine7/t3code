@@ -13658,8 +13658,12 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         creationSource: "web",
       });
       const target = { type: "project", projectId: newProjectId } as const;
-      const moved = yield* workspace.moveWorkspace({ threadId, target });
+      const moved = yield* workspace.moveWorkspace({ threadId, target, onlyIfEmptyScratch: true });
       assert.deepEqual(moved, { projectId: newProjectId, cwd: destination });
+      const secondRoute = yield* workspace
+        .moveWorkspace({ threadId, target, onlyIfEmptyScratch: true })
+        .pipe(Effect.flip);
+      assert.match(secondRoute.message, /no longer an empty No project thread/);
       const shell = yield* shellOf(threadId);
       assert.equal(shell?.id, threadId);
       assert.equal(shell?.projectId, newProjectId);

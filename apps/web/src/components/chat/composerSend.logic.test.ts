@@ -1,6 +1,7 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import type { ComposerThreadDraftState } from "../../composerDraftStore";
 import { formatInlineContextReference } from "../../lib/composerContextReferences";
 import { threadContextReference } from "../../lib/composerContextRecords";
@@ -11,6 +12,7 @@ import {
   loadBalancingSendWarning,
   multipleModelSendBlock,
   referencedThreadContexts,
+  resolveScratchSendProject,
 } from "./composerSend.logic";
 
 const local = EnvironmentId.make("local");
@@ -180,5 +182,86 @@ describe("approvalRedirectNotice", () => {
   it("stays quiet when the decline failed or the user left the thread", () => {
     expect(approvalRedirectNotice({ ...settled, declined: false })).toBeNull();
     expect(approvalRedirectNotice(settled)).toBeNull();
+  });
+});
+
+describe("resolveScratchSendProject", () => {
+  const projectId = ProjectId.make("customer-tools");
+  const project = { id: projectId, environmentId: local } as EnvironmentProject;
+  const request = {
+    prompt: "エコアの件",
+    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "test-model" },
+  };
+  const reply = {
+    projectId,
+    projectTitle: "Customer tools",
+    workspaceMode: "worktree",
+    confidence: "deterministic",
+    reason: "Matched distinctive project keywords.",
+  } as const;
+  const input = {
+    activeProjectIsScratch: true,
+    isLocalDraftThread: true,
+    activeMessageCount: 0,
+    specialSend: false,
+    request,
+    readProject: () => project,
+  };
+
+  it.each([true, false])(
+    "looks up the matched project and forwards the send model (local draft: %s)",
+    async (isLocalDraftThread) => {
+      const routePrompt = vi.fn().mockResolvedValue(reply);
+      await expect(
+        resolveScratchSendProject({ ...input, isLocalDraftThread, routePrompt }),
+      ).resolves.toEqual({
+        project,
+        workspaceMode: "worktree",
+      });
+      expect(routePrompt).toHaveBeenCalledExactlyOnceWith(request);
+    },
+  );
+
+  it.each([
+    { activeProjectIsScratch: false },
+    { isLocalDraftThread: false, activeMessageCount: 1 },
+    { specialSend: true },
+    { request: { ...request, prompt: "   " } },
+    { request: { ...request, prompt: "  /review" } },
+  ])("skips automatic routing for %o", async (override) => {
+    const routePrompt = vi.fn();
+    await expect(
+      resolveScratchSendProject({ ...input, ...override, routePrompt }),
+    ).resolves.toBeNull();
+    expect(routePrompt).not.toHaveBeenCalled();
+  });
+
+  it("keeps scratch when routing fails, abstains, or names an unavailable project", async () => {
+    await expect(
+      resolveScratchSendProject({
+        ...input,
+        routePrompt: vi.fn().mockRejectedValue(new Error("offline")),
+      }),
+    ).resolves.toBeNull();
+    await expect(
+      resolveScratchSendProject({
+        ...input,
+        routePrompt: vi.fn().mockResolvedValue({ ...reply, projectId: null }),
+      }),
+    ).resolves.toBeNull();
+    await expect(
+      resolveScratchSendProject({
+        ...input,
+        routePrompt: vi.fn().mockResolvedValue(reply),
+        readProject: () => null,
+      }),
+    ).resolves.toBeNull();
+    await expect(
+      resolveScratchSendProject({
+        ...input,
+        routePrompt: vi.fn().mockResolvedValue(reply),
+        readProject: () => ({ ...project, isScratch: true }),
+      }),
+    ).resolves.toBeNull();
   });
 });

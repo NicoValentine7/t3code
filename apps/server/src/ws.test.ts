@@ -9,6 +9,7 @@ import { assert, it } from "@effect/vitest";
 import {
   AuthAccessReadScope,
   AuthEnvironmentScope,
+  AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthProvidersManageScope,
@@ -102,6 +103,7 @@ import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
 import * as ThreadWorkspaceService from "./project/ThreadWorkspaceService.ts";
+import * as ProjectRoutingService from "./project/ProjectRoutingService.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
 import * as ModelManifest from "./provider/ModelManifest.ts";
@@ -1038,6 +1040,7 @@ it.live.each([
           namedProjectsRoot: process.cwd(),
         }),
         Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+        Layer.mock(ProjectRoutingService.ProjectRoutingService)({}),
         Layer.mock(ProviderRegistry.ProviderRegistry)({}),
         Layer.mock(UsageLimitSources.UsageLimitSources)({}),
         Layer.mock(ExternalLauncher.ExternalLauncher)({}),
@@ -1183,6 +1186,7 @@ it.effect.each([
           namedProjectsRoot: process.cwd(),
         }),
         Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+        Layer.mock(ProjectRoutingService.ProjectRoutingService)({}),
         Layer.mock(ServerEnvironment.ServerEnvironment)({
           getDescriptor: Effect.succeed({
             environmentId: EnvironmentId.make("config-test"),
@@ -1421,6 +1425,7 @@ it.effect("access changes made while the snapshot loads reach the client after i
                 namedProjectsRoot: "/unused",
               }),
               Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+              Layer.mock(ProjectRoutingService.ProjectRoutingService)({}),
               Layer.mock(ServerEnvironment.ServerEnvironment)({}),
               Layer.mock(EnvironmentAuth.EnvironmentAuth)({
                 listPairingLinks: () => Effect.succeed([]),
@@ -1578,6 +1583,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
         namedProjectsRoot: process.cwd(),
       }),
       Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+      Layer.mock(ProjectRoutingService.ProjectRoutingService)({}),
       Layer.mock(ServerEnvironment.ServerEnvironment)({
         getDescriptor: Effect.succeed({
           environmentId: EnvironmentId.make("config-test"),
@@ -1969,6 +1975,7 @@ it.effect("a missing thread worktree gets its project's skills in the cwd snapsh
         namedProjectsRoot: process.cwd(),
       }),
       Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+      Layer.mock(ProjectRoutingService.ProjectRoutingService)({}),
       Layer.mock(ServerEnvironment.ServerEnvironment)({}),
       Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
     );
@@ -2069,6 +2076,7 @@ it.effect(
           Layer.mock(DirectEndpoints.DirectEndpoints)({}),
           Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
           Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+          Layer.mock(ProjectRoutingService.ProjectRoutingService)({}),
           Layer.mock(ServerEnvironment.ServerEnvironment)({}),
           Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
         );
@@ -2160,6 +2168,7 @@ it.effect(
           Layer.mock(DirectEndpoints.DirectEndpoints)({}),
           Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
           Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+          Layer.mock(ProjectRoutingService.ProjectRoutingService)({}),
           Layer.mock(ServerEnvironment.ServerEnvironment)({}),
           Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
         );
@@ -2245,6 +2254,7 @@ it.effect("a git action that fails partway still refreshes the repository status
       Layer.mock(DirectEndpoints.DirectEndpoints)({}),
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
       Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+      Layer.mock(ProjectRoutingService.ProjectRoutingService)({}),
       Layer.mock(ServerEnvironment.ServerEnvironment)({}),
       Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
     );
@@ -2325,6 +2335,7 @@ it.effect("a publish whose push fails still refreshes the new remote", () =>
       Layer.mock(DirectEndpoints.DirectEndpoints)({}),
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
       Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+      Layer.mock(ProjectRoutingService.ProjectRoutingService)({}),
       Layer.mock(ServerEnvironment.ServerEnvironment)({}),
       Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
     );
@@ -2902,6 +2913,7 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
       Layer.mock(DirectEndpoints.DirectEndpoints)({}),
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
       Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+      Layer.mock(ProjectRoutingService.ProjectRoutingService)({}),
       Layer.mock(ServerEnvironment.ServerEnvironment)({}),
       Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
       Layer.mock(ProjectService.ProjectService)({
@@ -3040,6 +3052,7 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
 );
 
 const workflowTags = [
+  WS_METHODS.projectsRoutePrompt,
   WS_METHODS.workflowsGet,
   WS_METHODS.workflowsAnswer,
   WS_METHODS.workflowsResume,
@@ -3055,6 +3068,13 @@ const workflowRpcs = WsRpcGroup.omit(
     > => !(workflowTags as ReadonlyArray<string>).includes(tag),
   ),
 );
+const projectRouteAnswer = {
+  projectId: ProjectId.make("customer-tools"),
+  projectTitle: "Customer tools",
+  workspaceMode: "worktree",
+  confidence: "deterministic",
+  reason: "Matched distinctive project keywords.",
+} as const;
 const workflowRun: WorkflowRun = {
   runId: "run-1",
   workflow: "release",
@@ -3100,6 +3120,13 @@ const makeWorkflowClient = Effect.fn("test.makeWorkflowClient")(function* (
     Layer.mock(DirectEndpoints.DirectEndpoints)({}),
     Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
     Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+    Layer.mock(ProjectRoutingService.ProjectRoutingService)({
+      route: (input) =>
+        Effect.sync(() => {
+          calls.push(input);
+          return projectRouteAnswer;
+        }),
+    }),
     Layer.mock(ServerEnvironment.ServerEnvironment)({}),
     Layer.mock(EnvironmentAuth.EnvironmentAuth)({
       // Another client's session beside this one: the answer names only the one that sent it.
@@ -3165,6 +3192,7 @@ const makeAcpRegistryClient = Effect.fn("test.makeAcpRegistryClient")(function* 
     Layer.mock(DirectEndpoints.DirectEndpoints)({}),
     Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
     Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+    Layer.mock(ProjectRoutingService.ProjectRoutingService)({}),
     Layer.mock(ServerEnvironment.ServerEnvironment)({}),
     Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
     ServerSettings.layerTest({}, options.managedPolicy),
@@ -3261,6 +3289,26 @@ it.effect("preparing an ACP Registry agent follows the policy's allowed provider
     const unmanaged = yield* makeAcpRegistryClient(calls, {});
     yield* unmanaged[WS_METHODS.serverPrepareAcpRegistryAgent]({ agentId: "example-agent" });
     assert.deepEqual(calls, ["prepare:example-agent", "prepare:example-agent"]);
+  }).pipe(Effect.provide(layerWorkflowRpcTest)),
+);
+
+it.effect("project routing forwards the prompt and requires access to workspaces", () =>
+  Effect.gen(function* () {
+    const calls: Array<unknown> = [];
+    const input = {
+      prompt: "エコアの件",
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "test-model" },
+    };
+    const unavailable = yield* makeWorkflowClient([AuthOrchestrationOperateScope], calls);
+    const refused = yield* unavailable[WS_METHODS.projectsRoutePrompt](input).pipe(Effect.flip);
+    assert.equal(refused._tag, "EnvironmentAuthorizationError");
+    assert.deepEqual(calls, []);
+    const granted = yield* makeWorkflowClient(
+      [AuthOrchestrationOperateScope, AuthFilesystemReadScope],
+      calls,
+    );
+    assert.deepEqual(yield* granted[WS_METHODS.projectsRoutePrompt](input), projectRouteAnswer);
+    assert.deepEqual(calls, [input]);
   }).pipe(Effect.provide(layerWorkflowRpcTest)),
 );
 

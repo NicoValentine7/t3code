@@ -565,6 +565,21 @@ export const ProjectWriteFileResult = Schema.Struct({
 });
 export type ProjectWriteFileResult = typeof ProjectWriteFileResult.Type;
 
+export const ProjectRoutePromptInput = Schema.Struct({
+  prompt: Schema.String,
+  modelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+});
+export type ProjectRoutePromptInput = typeof ProjectRoutePromptInput.Type;
+
+export const ProjectRoutePromptResult = Schema.Struct({
+  projectId: Schema.NullOr(ProjectId),
+  projectTitle: Schema.NullOr(Schema.String),
+  workspaceMode: ThreadEnvMode,
+  confidence: Schema.Literals(["deterministic", "model", "none"]),
+  reason: Schema.NullOr(Schema.String),
+});
+export type ProjectRoutePromptResult = typeof ProjectRoutePromptResult.Type;
+
 export const ProjectEnsureScratchResult = Schema.Struct({
   projectId: ProjectId,
 });

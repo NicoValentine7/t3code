@@ -59,6 +59,7 @@ export class ThreadWorkspaceService extends Context.Service<
     readonly moveWorkspace: (input: {
       readonly threadId: ThreadId;
       readonly target: ThreadWorkspaceDestination;
+      readonly onlyIfEmptyScratch?: boolean;
     }) => Effect.Effect<
       { readonly projectId: ProjectId; readonly cwd: string },
       ThreadWorkspaceError
@@ -189,7 +190,7 @@ const make = Effect.gen(function* () {
   const moveWorkspace: ThreadWorkspaceService["Service"]["moveWorkspace"] = Effect.fn(
     "ThreadWorkspaceService.moveWorkspace",
   )(
-    function* ({ threadId, target }) {
+    function* ({ threadId, target, onlyIfEmptyScratch }) {
       const thread = yield* threads
         .getThreadShell(threadId)
         .pipe(Effect.mapError(fail("Could not read the thread.")));
@@ -205,6 +206,17 @@ const make = Effect.gen(function* () {
         return yield* new ThreadWorkspaceError({
           reason: "This thread cannot change workspace.",
         });
+      }
+      if (onlyIfEmptyScratch) {
+        const scratch = yield* managedFolders.isScratchProject(thread.projectId);
+        const { messages } = yield* threads
+          .getThreadRecords(threadId, ["messages"], { turnItemTypes: [], recentMessageLimit: 1 })
+          .pipe(Effect.mapError(fail("Could not read the thread's messages.")));
+        if (!scratch || messages.length > 0) {
+          return yield* new ThreadWorkspaceError({
+            reason: "This is no longer an empty No project thread.",
+          });
+        }
       }
       const records = yield* threads
         .getThreadRecords(threadId, ["runs", "runtimeRequests"], {

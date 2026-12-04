@@ -1,8 +1,48 @@
-import type { EnvironmentId, ThreadContextRecord } from "@t3tools/contracts";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import type {
+  EnvironmentId,
+  ProjectId,
+  ProjectRoutePromptInput,
+  ProjectRoutePromptResult,
+  ThreadContextRecord,
+} from "@t3tools/contracts";
 import { msg } from "gt-react";
 import { m, type MessageResolver } from "../../i18n/messages";
 import { collectInlineContextIds } from "../../lib/composerContextReferences";
 import type { ComposerThreadDraftState } from "../../composerDraftStore";
+
+export async function resolveScratchSendProject(input: {
+  readonly activeProjectIsScratch: boolean;
+  readonly isLocalDraftThread: boolean;
+  readonly activeMessageCount: number;
+  readonly specialSend: boolean;
+  readonly request: ProjectRoutePromptInput;
+  readonly routePrompt: (
+    request: ProjectRoutePromptInput,
+  ) => Promise<ProjectRoutePromptResult | null>;
+  readonly readProject: (projectId: ProjectId) => EnvironmentProject | null;
+}) {
+  const prompt = input.request.prompt.trim();
+  if (
+    !input.activeProjectIsScratch ||
+    (!input.isLocalDraftThread && input.activeMessageCount !== 0) ||
+    input.specialSend ||
+    prompt.length === 0 ||
+    prompt.startsWith("/")
+  )
+    return null;
+
+  try {
+    const route = await input.routePrompt(input.request);
+    if (route?.projectId == null) return null;
+    const project = input.readProject(route.projectId);
+    return project === null || project.isScratch
+      ? null
+      : { project, workspaceMode: route.workspaceMode };
+  } catch {
+    return null;
+  }
+}
 
 /** Compare user content, including edited image bytes, without treating upload metadata as an edit. */
 export function composerDraftContentChanged(
