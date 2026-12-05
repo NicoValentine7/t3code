@@ -469,27 +469,12 @@ export function useVoiceInputSessionActivity(
 
 // Editors register the owner they show, so the indicator appears only while its draft is off screen.
 const presentedOwners = new Map<string, number>();
-const presentationListeners = new Set<() => void>();
 
 export function presentVoiceOwner(ownerKey: string): () => void {
   presentedOwners.set(ownerKey, (presentedOwners.get(ownerKey) ?? 0) + 1);
-  for (const listener of presentationListeners) listener();
   return () => {
     const count = (presentedOwners.get(ownerKey) ?? 1) - 1;
     if (count > 0) presentedOwners.set(ownerKey, count);
     else presentedOwners.delete(ownerKey);
-    for (const listener of presentationListeners) listener();
   };
-}
-
-function subscribePresentation(listener: () => void): () => void {
-  presentationListeners.add(listener);
-  return () => presentationListeners.delete(listener);
-}
-
-export function useVoiceOwnerPresented(ownerKey: string | null): boolean {
-  return useSyncExternalStore(
-    subscribePresentation,
-    () => ownerKey !== null && presentedOwners.has(ownerKey),
-  );
 }

@@ -8947,7 +8947,6 @@
   "6ed1f6ebea9e3f63": "Skicka meddelande",
   "ec537f9a128255ed": "Ögonblicksbilden är inte längre tillgänglig.",
   "ea6854b703167275": "Ögonblicksbilden är inte redo att kopieras.",
-  "27462e1470f4846e": "Förbereder röstinmatning",
   "3711f35d0ee40449": "Hämtar fortfarande bifogad kontext till det här meddelandet.",
   "1d6c2422201ab3f4": "Skicka igen när dess etikett har lästs in.",
   "62a79f2a27bb1017": ["Svarar på ", ["titles"]],
@@ -8989,7 +8988,6 @@
   "dda50387fe076103": "Välj ett projekt ovan för att starta en tråd",
   "94722bcbd8fb621e": "Aktivera en leverantör i Inställningar för att skicka ett meddelande",
   "aa043d5d3cbc027c": "Använd föreslagen prompt",
-  "1729510a38d64340": "Live-transkribering",
   "f8f53a7be3e36bb7": [
     "Byt till",
     " ",
@@ -9167,22 +9165,6 @@
   "dfbb301a7642e809": "Miljön är frånkopplad",
   "a8ecaafbda7d8e05": "Uppdaterar köat meddelande",
   "14d579e8d08575cc": "Skickar meddelande",
-  "3faf4beb96e42f0d": [
-    "Klicka för att styra om, ",
-    ["modifier"],
-    "-klicka eller ",
-    ["shortcut"],
-    " för att köa"
-  ],
-  "4af9786a4a690041": ["Klicka för att styra om, ", ["modifier"], "-klicka för att köa"],
-  "1d299a360bcea728": [
-    "Klicka för att köa, ",
-    ["modifier"],
-    "-klicka eller ",
-    ["shortcut"],
-    " för att styra om"
-  ],
-  "6535a3ef7ba9a4f6": ["Klicka för att köa, ", ["modifier"], "-klicka för att styra om"],
   "5bd30d8401172eb3": ["Sammanfatta ", ["tokens"], " token historik och skicka sedan"],
   "b0ddc339e97e7f96": ["Komprimera ", ["tokens"], " token historik innan du skickar"],
   "5f76b92791b4a117": ["Nästa sändning behåller alla ", ["tokens"], " token."],

@@ -1278,11 +1278,14 @@ export function ThreadRelationshipsPanel(props: {
         <PopoverTrigger
           render={<Button size="xs" variant="ghost-muted" />}
           aria-label={gt`Lineage · ${{ runningCount }} running`}
+          title={gt`Lineage · ${{ runningCount }} running`}
         >
           <BotIcon />
           {runningCount}
         </PopoverTrigger>
-        <PopoverPopup align="end" width="md" padding="compact" variant="panel">
+        {/* The "panel" variant sizes itself from its anchor, which here is this tiny
+            header button, so it collapsed to a sliver. Use a fixed popover width. */}
+        <PopoverPopup align="end" width="lg" padding="compact" className="max-h-[min(70dvh,36rem)]">
           {content}
         </PopoverPopup>
       </Popover>

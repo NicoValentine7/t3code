@@ -42,7 +42,7 @@ function SideChatPill(props: {
       }}
     >
       <SideChatRunningDot running={thread !== null && threadRuntimeIsActive(thread.runtime)} />
-      <span className="max-w-44 truncate">{thread?.title ?? gt`Side chat`}</span>
+      <span className="max-w-56 truncate">{thread?.title ?? gt`Side chat`}</span>
     </Button>
   );
 }
@@ -91,7 +91,7 @@ export function FloatingSideChats(props: {
         <div
           data-side-chat-pip
           {...workspaceAreaProps("side-chat", 65, gt`Side chat`)}
-          className="fixed z-40 [-webkit-app-region:no-drag] h-(--side-chat-height) w-(--side-chat-width) overflow-hidden rounded-xl border border-border bg-background shadow-xl [--side-chat-width:min(400px,calc(100dvw_-_16px))] [--side-chat-height:min(520px,calc(100dvh_-_64px))]"
+          className="fixed z-40 [-webkit-app-region:no-drag] h-(--side-chat-height) w-(--side-chat-width) overflow-hidden rounded-xl border border-border bg-background shadow-xl [--side-chat-width:min(440px,calc(100dvw_-_16px))] [--side-chat-height:min(560px,calc(100dvh_-_64px))]"
           style={{
             left: position
               ? `clamp(8px, ${position.x}px, calc(100dvw - var(--side-chat-width) - 8px))`

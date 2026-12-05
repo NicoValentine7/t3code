@@ -9924,7 +9924,6 @@
   "6ed1f6ebea9e3f63": "Wyślij wiadomość",
   "ec537f9a128255ed": "Migawka nie jest już dostępna.",
   "ea6854b703167275": "Migawka nie jest gotowa do skopiowania.",
-  "27462e1470f4846e": "Przygotowywanie wprowadzania głosowego",
   "3711f35d0ee40449": "Nadal trwa dołączanie załączonego kontekstu do tej wiadomości.",
   "1d6c2422201ab3f4": "Wyślij ponownie, gdy jego kafelek będzie gotowy.",
   "62a79f2a27bb1017": ["Odpowiadanie na ", ["titles"]],
@@ -9968,7 +9967,6 @@
   "dda50387fe076103": "Wybierz projekt powyżej, aby rozpocząć wątek",
   "94722bcbd8fb621e": "Włącz dostawcę w Ustawieniach, aby wysłać wiadomość",
   "aa043d5d3cbc027c": "Użyj sugerowanego promptu",
-  "1729510a38d64340": "Transkrypcja na żywo",
   "f8f53a7be3e36bb7": [
     "Przełącz na",
     " ",
@@ -10150,22 +10148,6 @@
   "dfbb301a7642e809": "Środowisko rozłączone",
   "a8ecaafbda7d8e05": "Aktualizowanie wiadomości w kolejce",
   "14d579e8d08575cc": "Przesyłanie wiadomości",
-  "3faf4beb96e42f0d": [
-    "Kliknij, aby sterować; ",
-    ["modifier"],
-    "+klik albo ",
-    ["shortcut"],
-    ", aby dodać do kolejki"
-  ],
-  "4af9786a4a690041": ["Kliknij, aby sterować; ", ["modifier"], "+klik, aby dodać do kolejki"],
-  "1d299a360bcea728": [
-    "Kliknij, aby dodać do kolejki; ",
-    ["modifier"],
-    "+klik albo ",
-    ["shortcut"],
-    ", aby sterować"
-  ],
-  "6535a3ef7ba9a4f6": ["Kliknij, aby dodać do kolejki; ", ["modifier"], "+klik, aby sterować"],
   "5bd30d8401172eb3": ["Podsumuj ", ["tokens"], " tokenów historii, a następnie wyślij"],
   "b0ddc339e97e7f96": ["Skompaktuj ", ["tokens"], " tokenów historii przed wysłaniem"],
   "5f76b92791b4a117": ["Następne wysłanie zachowa wszystkie ", ["tokens"], " tokenów."],

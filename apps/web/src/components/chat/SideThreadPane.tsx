@@ -10,7 +10,13 @@ import {
 import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import { T, useGT } from "gt-react";
-import { ExternalLinkIcon, MinusIcon, Trash2Icon, XIcon } from "lucide-react";
+import {
+  ExternalLinkIcon,
+  MessageSquarePlusIcon,
+  MinusIcon,
+  Trash2Icon,
+  XIcon,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { useComposerDraftStore } from "../../composerDraftStore";
@@ -167,23 +173,24 @@ export default function SideThreadPane(props: {
       className="flex h-full min-h-0 flex-col"
     >
       {isSideChat ? (
-        <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border pr-1 pl-3">
+        <div className="flex h-10 shrink-0 items-center gap-1 border-b border-border pr-1 pl-3">
           <div
             data-side-chat-drag-handle={surface.floating || undefined}
             className="flex h-full min-w-0 flex-1 items-center gap-1.5 data-[side-chat-drag-handle]:cursor-grab data-[side-chat-drag-handle]:touch-none data-[side-chat-drag-handle]:select-none"
           >
             <SideChatRunningDot running={shell !== null && threadRuntimeIsActive(shell.runtime)} />
-            <h2 className="min-w-0 truncate text-xs font-medium">{title}</h2>
+            <h2 className="min-w-0 truncate text-sm font-medium">{title}</h2>
           </div>
           <SharedTooltipTrigger
             render={
               <Button
                 variant="ghost"
-                size="xs"
+                size="icon-xs"
+                aria-label={gt`Add to chat`}
                 aria-disabled={!canAddToChat || undefined}
                 onClick={addToChat}
               >
-                <T>Add to chat</T>
+                <MessageSquarePlusIcon />
               </Button>
             }
             label={
@@ -197,6 +204,7 @@ export default function SideThreadPane(props: {
             variant="ghost"
             size="icon-xs"
             aria-label={gt`Delete side chat`}
+            title={gt`Delete side chat`}
             disabled={!canOperate || shell === null || deleting}
             onClick={() => void deleteSideChat()}
           >
@@ -207,6 +215,7 @@ export default function SideThreadPane(props: {
               variant="ghost"
               size="icon-xs"
               aria-label={gt`Move to main chats`}
+              title={gt`Move to main chats`}
               onClick={props.onPromote}
             >
               <ExternalLinkIcon />
@@ -217,6 +226,7 @@ export default function SideThreadPane(props: {
               variant="ghost"
               size="icon-xs"
               aria-label={gt`Minimize side chat`}
+              title={gt`Minimize side chat`}
               onClick={props.onMinimize}
             >
               <MinusIcon />
@@ -226,6 +236,7 @@ export default function SideThreadPane(props: {
             variant="ghost"
             size="icon-xs"
             aria-label={gt`Close side chat`}
+            title={gt`Close side chat`}
             onClick={props.onClose}
           >
             <XIcon />

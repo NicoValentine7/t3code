@@ -9042,7 +9042,6 @@
   "6ed1f6ebea9e3f63": "Enviar mensagem",
   "ec537f9a128255ed": "O snapshot não está mais disponível.",
   "ea6854b703167275": "O snapshot não está pronto para copiar.",
-  "27462e1470f4846e": "Preparando a entrada de voz",
   "3711f35d0ee40449": "Ainda trazendo o contexto anexado para esta mensagem.",
   "1d6c2422201ab3f4": "Envie novamente quando o chip carregar.",
   "62a79f2a27bb1017": ["Respondendo a ", ["titles"]],
@@ -9084,7 +9083,6 @@
   "dda50387fe076103": "Escolha um projeto acima para iniciar uma thread",
   "94722bcbd8fb621e": "Ative um provedor nas Configurações para enviar uma mensagem",
   "aa043d5d3cbc027c": "Usar prompt sugerido",
-  "1729510a38d64340": "Transcrição ao vivo",
   "f8f53a7be3e36bb7": [
     "Mudar para",
     " ",
@@ -9262,22 +9260,6 @@
   "dfbb301a7642e809": "Ambiente desconectado",
   "a8ecaafbda7d8e05": "Atualizando a mensagem na fila",
   "14d579e8d08575cc": "Enviando a mensagem",
-  "3faf4beb96e42f0d": [
-    "Clique para direcionar, ",
-    ["modifier"],
-    "-clique ou ",
-    ["shortcut"],
-    " para enfileirar"
-  ],
-  "4af9786a4a690041": ["Clique para direcionar, ", ["modifier"], "-clique para enfileirar"],
-  "1d299a360bcea728": [
-    "Clique para enfileirar, ",
-    ["modifier"],
-    "-clique ou ",
-    ["shortcut"],
-    " para direcionar"
-  ],
-  "6535a3ef7ba9a4f6": ["Clique para enfileirar, ", ["modifier"], "-clique para direcionar"],
   "5bd30d8401172eb3": ["Resumir ", ["tokens"], " tokens do histórico e enviar"],
   "b0ddc339e97e7f96": ["Compactar ", ["tokens"], " tokens do histórico antes de enviar"],
   "5f76b92791b4a117": ["O próximo envio mantém todos os ", ["tokens"], " tokens."],

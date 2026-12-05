@@ -195,7 +195,7 @@ it("swaps the collapsed composer's send button for Stop while a turn can be stop
   await expect.element(screen.getByRole("button", { name: "Send message" })).toBeVisible();
 });
 
-it("previews Steer only for the modifier that sends the alternate action on macOS", async () => {
+it("keeps a single queue action while running, whatever modifier is held", async () => {
   using _platform = (() => {
     const spy = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
     return { [Symbol.dispose]: () => spy.mockRestore() };
@@ -209,11 +209,12 @@ it("previews Steer only for the modifier that sends the alternate action on macO
   await expect.element(screen.getByRole("button", { name: "Queue message" })).toBeVisible();
 
   await press("keydown", "Control");
-  // Ctrl+Enter resolves no binding on macOS, so it queues; the button must not promise Steer.
   await expect.element(screen.getByRole("button", { name: "Queue message" })).toBeVisible();
   await press("keyup", "Control");
 
   await press("keydown", "Meta");
-  await expect.element(screen.getByRole("button", { name: "Steer message" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Queue message" })).toBeVisible();
   await press("keyup", "Meta");
+  // Stop stays beside the send action so a running turn can still be interrupted.
+  await expect.element(screen.getByRole("button", { name: "Stop generation" })).toBeVisible();
 });

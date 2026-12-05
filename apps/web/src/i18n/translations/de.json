@@ -9075,7 +9075,6 @@
   "6ed1f6ebea9e3f63": "Nachricht senden",
   "ec537f9a128255ed": "Der Snapshot ist nicht mehr verfügbar.",
   "ea6854b703167275": "Der Snapshot ist noch nicht bereit zum Kopieren.",
-  "27462e1470f4846e": "Spracheingabe wird vorbereitet",
   "3711f35d0ee40449": "Angehängter Kontext wird noch in diese Nachricht übernommen.",
   "1d6c2422201ab3f4": "Sende erneut, sobald der Chip aufgelöst ist.",
   "62a79f2a27bb1017": ["Antwort auf ", ["titles"]],
@@ -9117,7 +9116,6 @@
   "dda50387fe076103": "Wähle oben ein Projekt, um einen Thread zu starten",
   "94722bcbd8fb621e": "Aktiviere einen Anbieter in den Einstellungen, um eine Nachricht zu senden",
   "aa043d5d3cbc027c": "Vorgeschlagenen Prompt verwenden",
-  "1729510a38d64340": "Live-Transkription",
   "f8f53a7be3e36bb7": [
     "Wechseln zu",
     " ",
@@ -9295,22 +9293,6 @@
   "dfbb301a7642e809": "Umgebung getrennt",
   "a8ecaafbda7d8e05": "Nachricht in der Warteschlange wird aktualisiert",
   "14d579e8d08575cc": "Nachricht wird gesendet",
-  "3faf4beb96e42f0d": [
-    "Klicken zum Umlenken, ",
-    ["modifier"],
-    "-Klick oder ",
-    ["shortcut"],
-    " zum Einreihen"
-  ],
-  "4af9786a4a690041": ["Klicken zum Umlenken, ", ["modifier"], "-Klick zum Einreihen"],
-  "1d299a360bcea728": [
-    "Klicken zum Einreihen, ",
-    ["modifier"],
-    "-Klick oder ",
-    ["shortcut"],
-    " zum Umlenken"
-  ],
-  "6535a3ef7ba9a4f6": ["Klicken zum Einreihen, ", ["modifier"], "-Klick zum Umlenken"],
   "5bd30d8401172eb3": [["tokens"], " Tokens Verlauf zusammenfassen, dann senden"],
   "b0ddc339e97e7f96": [["tokens"], " Tokens Verlauf vor dem Senden komprimieren"],
   "5f76b92791b4a117": ["Beim nächsten Senden bleiben alle ", ["tokens"], " Tokens erhalten."],

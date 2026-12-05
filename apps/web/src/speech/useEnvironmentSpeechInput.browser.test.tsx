@@ -18,8 +18,6 @@ import {
 } from "@t3tools/contracts";
 
 import { act, render, stubGlobal } from "../../test/render";
-import { AppRouteModal } from "../components/AppRouteModal";
-import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
 import { VoiceInputSetup } from "../components/chat/VoiceInputSetup";
 import type { createBrowserVoiceInputPlatform } from "./browserVoiceInput";
 import { useEnvironmentSpeechInput } from "./useEnvironmentSpeechInput";
@@ -432,72 +430,6 @@ it("retries a failed transcription on the same chosen environment", async () => 
   if (mocks.voice.state.phase === "recording") await act(() => mocks.voice.stop());
   expect(mocks.transcribeCalls).toEqual(["env-a", "env-a"]);
   expect(mocks.committed).toHaveBeenCalledExactlyOnceWith("second try", expect.anything());
-});
-
-it.each([
-  ["a stored thread draft keeps recording into it", true, false],
-  ["an editor-only draft is abandoned", false, false],
-  ["Apple Speech keeps recording into a stored thread draft", true, true],
-])("when the editor switches owner mid-recording, %s", async (_name, persistent, onDevice) => {
-  setup({ destination: "env-a" });
-  if (onDevice) {
-    mocks.appleSpeech = true;
-    chooseAudioDestination({ kind: "device" });
-  }
-  mocks.storedDraft = "Earlier text";
-  const view = (ownerKey: string) => (
-    <>
-      <Probe ownerKey={ownerKey} persistent={persistent} />
-      <GlobalVoiceInputIndicator />
-    </>
-  );
-  await using screen = await render(view("thread-a"));
-  await act(() => mocks.voice.start());
-  expect(mocks.voice.state.phase).toBe("recording");
-  // The indicator stays away while the recording's own editor is on screen.
-  expect(page.getByRole("button", { name: "Finish voice input" }).query()).toBeNull();
-
-  await screen.rerender(view("thread-b"));
-  // One microphone: thread-b cannot start its own recording while thread-a's runs.
-  expect(mocks.voice.available).toBe(!persistent);
-  if (!persistent) {
-    await expect
-      .element(page.getByRole("button", { name: "Finish voice input" }))
-      .not.toBeInTheDocument();
-    expect(mocks.transcribeCalls).toEqual([]);
-    expect(mocks.storedDraft).toBe("Earlier text");
-    return;
-  }
-  await page.getByRole("button", { name: "Finish voice input" }).click();
-
-  await vi.waitFor(() => expect(mocks.storedDraft).toBe("Earlier text dictated"));
-  expect(mocks.transcribeCalls).toEqual([onDevice ? "apple-speech" : "env-a"]);
-  expect(mocks.committed).not.toHaveBeenCalled();
-});
-
-it("finishes an off-screen recording with the keyboard while Settings is open", async () => {
-  setup({ destination: "env-a" });
-  mocks.storedDraft = "Earlier text";
-  await using screen = await render(
-    <>
-      <Probe ownerKey="thread-a" persistent />
-      <GlobalVoiceInputIndicator />
-    </>,
-  );
-  await act(() => mocks.voice.start());
-  await screen.rerender(
-    <>
-      <AppRouteModal label="Settings">
-        <button type="button">Settings control</button>
-      </AppRouteModal>
-      <GlobalVoiceInputIndicator hidden />
-    </>,
-  );
-  await expect.element(page.getByRole("dialog", { name: "Settings" })).toHaveFocus();
-  await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
-  await expect.element(page.getByRole("button", { name: "Finish voice input" })).toHaveFocus();
-  await userEvent.keyboard("{Enter}");
-  await vi.waitFor(() => expect(mocks.storedDraft).toBe("Earlier text dictated"));
 });
 
 it("reopens setup after reconnecting during a download and ignores its stale completion", async () => {

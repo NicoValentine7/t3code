@@ -9055,7 +9055,6 @@
   "6ed1f6ebea9e3f63": "Envoyer le message",
   "ec537f9a128255ed": "L’instantané n’est plus disponible.",
   "ea6854b703167275": "L’instantané n’est pas prêt à être copié.",
-  "27462e1470f4846e": "Préparation de la saisie vocale",
   "3711f35d0ee40449": "Ajout du contexte joint à ce message en cours.",
   "1d6c2422201ab3f4": "Renvoyez quand sa puce est résolue.",
   "62a79f2a27bb1017": ["Réponse à ", ["titles"]],
@@ -9097,7 +9096,6 @@
   "dda50387fe076103": "Choisissez un projet ci-dessus pour démarrer un fil",
   "94722bcbd8fb621e": "Activez un fournisseur dans les Paramètres pour envoyer un message",
   "aa043d5d3cbc027c": "Utiliser le prompt suggéré",
-  "1729510a38d64340": "Transcription en direct",
   "f8f53a7be3e36bb7": [
     "Passer à",
     " ",
@@ -9275,30 +9273,6 @@
   "dfbb301a7642e809": "Environnement déconnecté",
   "a8ecaafbda7d8e05": "Mise à jour du message en file d’attente",
   "14d579e8d08575cc": "Envoi du message",
-  "3faf4beb96e42f0d": [
-    "Cliquez pour réorienter, ",
-    ["modifier"],
-    "-clic ou ",
-    ["shortcut"],
-    " pour mettre en file d’attente"
-  ],
-  "4af9786a4a690041": [
-    "Cliquez pour réorienter, ",
-    ["modifier"],
-    "-clic pour mettre en file d’attente"
-  ],
-  "1d299a360bcea728": [
-    "Cliquez pour mettre en file d’attente, ",
-    ["modifier"],
-    "-clic ou ",
-    ["shortcut"],
-    " pour réorienter"
-  ],
-  "6535a3ef7ba9a4f6": [
-    "Cliquez pour mettre en file d’attente, ",
-    ["modifier"],
-    "-clic pour réorienter"
-  ],
   "5bd30d8401172eb3": ["Résumer ", ["tokens"], " tokens d’historique, puis envoyer"],
   "b0ddc339e97e7f96": ["Compacter ", ["tokens"], " tokens d’historique avant l’envoi"],
   "5f76b92791b4a117": ["Le prochain envoi garde les ", ["tokens"], " tokens."],

@@ -40,7 +40,6 @@ import { usePromptStashStore } from "~/promptStashStore";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { chooseAudioDestination } from "~/speech/voiceConsent";
 import { environmentThreadDetails } from "~/state/threads";
 import {
   ENVIRONMENT_ID,
@@ -137,119 +136,6 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   ...(await original()),
   trackRpcRequestSent: () => {},
 }));
-
-const voice = vi.hoisted(() => ({ transcript: null as string | null }));
-vi.mock(import("~/speech/appleSpeech"), async (original) => ({
-  ...(await original()),
-  useAppleSpeechLocales: () => (voice.transcript === null ? [] : ["en-US"]),
-}));
-vi.mock(import("~/speech/browserVoiceInput"), async (original) => ({
-  ...(await original()),
-  createAppleSpeechVoiceInputPlatform: () => ({
-    recorder: {
-      uri: "blob:dictation-test",
-      prepareToRecordAsync: async () => {},
-      record() {},
-      stop: async () => {},
-    },
-    transcriber: {
-      prepare: async () => ({
-        locale: "en-US",
-        transcribe: async () => voice.transcript ?? "",
-      }),
-    },
-    cancelRecording() {},
-    deleteRecording() {},
-  }),
-}));
-
-it("dictates from a question option and submits the transcript with both checked answers", async () => {
-  await page.viewport(1280, 800);
-  const style = document.createElement("style");
-  style.textContent = stylesheet;
-  document.head.append(style);
-  using _style = { [Symbol.dispose]: () => style.remove() };
-  const asking = threadWithQuestion("thread-dictation-question", "How should this ship?");
-  using _environment = installFakeEnvironment(
-    [
-      {
-        ...asking,
-        items: asking.items.map((item) =>
-          item.type !== "user_input_request"
-            ? item
-            : {
-                ...item,
-                questions: item.questions.map((question) => ({
-                  ...question,
-                  allowCustomAnswer: true,
-                  multiSelect: false,
-                  options: [
-                    {
-                      label: "Incremental",
-                      value: "incremental",
-                      description: "Roll out in stages",
-                    },
-                    { label: "Parallel", value: "parallel", description: "Run independent stages" },
-                  ],
-                })),
-              },
-        ),
-      },
-    ],
-    { acceptCommands: true },
-  );
-  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
-  voice.transcript = "Keep the production gate";
-  chooseAudioDestination({ kind: "device" });
-  using _resetVoice = {
-    [Symbol.dispose]: () => {
-      voice.transcript = null;
-      chooseAudioDestination(null);
-    },
-  };
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-    voiceShortcutMode: "toggle",
-  });
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${asking.id}`] }),
-  );
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, { router: false });
-  const editor = page.getByTestId("composer-editor");
-  const first = page.getByRole("button", { name: /Incremental/ });
-  const second = page.getByRole("button", { name: /Parallel/ });
-  const mic = page.getByRole("button", { name: "Start voice input" });
-  await userEvent.hover(mic);
-  await expect.element(page.getByText("⇧⌘D", { exact: true })).toBeVisible();
-  await userEvent.click(first);
-  await expect.element(first).toHaveAttribute("aria-pressed", "true");
-  expect(document.activeElement).toBe(first.element());
-
-  const chord = () => userEvent.keyboard("{Meta>}{Shift>}d{/Shift}{/Meta}");
-  await chord();
-  await expect.element(page.getByRole("button", { name: "Finish voice input" })).toBeEnabled();
-  await chord();
-  await expect.element(editor).toHaveTextContent("Keep the production gate");
-  await expect.element(first).toHaveAttribute("aria-pressed", "true");
-  await userEvent.click(second);
-  await expect.element(second).toHaveAttribute("aria-pressed", "true");
-  await expect.element(editor).toHaveTextContent("Keep the production gate");
-  expect(
-    dispatchedCommands().filter((command) => command.type === "runtime-request.respond"),
-  ).toEqual([]);
-
-  await userEvent.click(page.getByRole("button", { name: /^Submit(?: answer)?$/ }));
-  await vi.waitFor(() =>
-    expect(dispatchedCommands()).toContainEqual(
-      expect.objectContaining({
-        type: "runtime-request.respond",
-        answers: { choice: "incremental\nparallel\nKeep the production gate" },
-      }),
-    ),
-  );
-});
 
 it("leaves linked Linear issues out of the sidebar thread row", async () => {
   const linked = threadWithHistory("issue-linked", 1);
@@ -1117,8 +1003,8 @@ it("opens side chats from the palette and shortcut without changing the main cha
   const pip = page.getByRole("region", { name: "Side chat", exact: true });
   await expect.element(pip).toBeVisible();
   const bounds = () => pip.element().getBoundingClientRect();
-  expect(bounds().width).toBeCloseTo(400);
-  expect(bounds().height).toBeCloseTo(520);
+  expect(bounds().width).toBeCloseTo(440);
+  expect(bounds().height).toBeCloseTo(560);
   expect(mainColumn.getBoundingClientRect().width).toBe(width);
   expect(getComputedStyle(pip.element()).position).toBe("fixed");
 
@@ -1149,7 +1035,10 @@ it("opens side chats from the palette and shortcut without changing the main cha
   });
   await vi.waitFor(() => expect(bounds().left).toBeCloseTo(x - 24 - 150));
 
-  await page.getByRole("button", { name: "Minimize side chat" }).click();
+  await page
+    .getByTestId("side-thread-pane")
+    .getByRole("button", { name: "Minimize side chat" })
+    .click();
   await expect.element(pip).not.toBeInTheDocument();
   await page.getByRole("button", { name: "Side chat", exact: true }).click();
   await expect.element(pip).toBeVisible();
@@ -1265,7 +1154,10 @@ it("selecting a side-chat pill focuses that side chat's composer", async () => {
   const mainEditor = screen.getByRole("textbox", { name: `Message ${parent.title}`, exact: true });
   const sideEditor = page.getByRole("textbox", { name: `Message ${side.title}`, exact: true });
   await expect.element(sideEditor).toBeVisible();
-  await page.getByRole("button", { name: "Minimize side chat" }).click();
+  await page
+    .getByTestId("side-thread-pane")
+    .getByRole("button", { name: "Minimize side chat" })
+    .click();
   await userEvent.click(mainEditor);
   await userEvent.keyboard("main draft");
 

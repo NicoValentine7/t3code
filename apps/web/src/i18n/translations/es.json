@@ -8993,7 +8993,6 @@
   "6ed1f6ebea9e3f63": "Enviar mensaje",
   "ec537f9a128255ed": "La instantánea ya no está disponible.",
   "ea6854b703167275": "La instantánea no está lista para copiarla.",
-  "27462e1470f4846e": "Preparando la entrada de voz",
   "3711f35d0ee40449": "Aún se está incorporando el contexto adjunto a este mensaje.",
   "1d6c2422201ab3f4": "Vuelve a enviar cuando se resuelva su chip.",
   "62a79f2a27bb1017": ["Respondiendo a ", ["titles"]],
@@ -9035,7 +9034,6 @@
   "dda50387fe076103": "Elige un proyecto arriba para iniciar un hilo",
   "94722bcbd8fb621e": "Activa un proveedor en Ajustes para enviar un mensaje",
   "aa043d5d3cbc027c": "Usar el prompt sugerido",
-  "1729510a38d64340": "Transcripción en directo",
   "f8f53a7be3e36bb7": [
     "Cambiar a",
     " ",
@@ -9213,22 +9211,6 @@
   "dfbb301a7642e809": "Entorno desconectado",
   "a8ecaafbda7d8e05": "Actualizando el mensaje en cola",
   "14d579e8d08575cc": "Enviando el mensaje",
-  "3faf4beb96e42f0d": [
-    "Clic para redirigir, ",
-    ["modifier"],
-    "-clic o ",
-    ["shortcut"],
-    " para poner en cola"
-  ],
-  "4af9786a4a690041": ["Clic para redirigir, ", ["modifier"], "-clic para poner en cola"],
-  "1d299a360bcea728": [
-    "Clic para poner en cola, ",
-    ["modifier"],
-    "-clic o ",
-    ["shortcut"],
-    " para redirigir"
-  ],
-  "6535a3ef7ba9a4f6": ["Clic para poner en cola, ", ["modifier"], "-clic para redirigir"],
   "5bd30d8401172eb3": ["Resumir ", ["tokens"], " tokens del historial y enviar"],
   "b0ddc339e97e7f96": ["Compactar ", ["tokens"], " tokens del historial antes de enviar"],
   "5f76b92791b4a117": ["El próximo envío conserva los ", ["tokens"], " tokens."],
