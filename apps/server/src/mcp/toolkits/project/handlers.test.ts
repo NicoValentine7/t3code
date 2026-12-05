@@ -1370,6 +1370,91 @@ it.effect("a client launches with the fallback for an exhausted default", () =>
   }),
 );
 
+it.effect.each([
+  { neon: 40, carbon: 20, expected: "gemini-4-neon" },
+  { neon: 100, carbon: 20, expected: "gemini-4-carbon" },
+  { neon: null, carbon: null, expected: "gemini-4-neon" },
+  { neon: 100, carbon: 100, expected: null },
+])(
+  "a client without a project model default selects $expected for Neon $neon and Carbon $carbon",
+  ({ neon, carbon, expected }) =>
+    Effect.gen(function* () {
+      const launched: ThreadLaunch.ThreadLaunchInput[] = [];
+      const instanceId = ProviderInstanceId.make("antigravity");
+      const checkedAt = "2026-01-01T00:00:00Z";
+      const provider: ServerProvider = {
+        instanceId,
+        driver: ProviderDriverKind.make("antigravity"),
+        enabled: true,
+        installed: true,
+        status: "ready",
+        version: null,
+        auth: { status: "authenticated" },
+        checkedAt,
+        models: ["gemini-4-neon", "gemini-4-carbon"].map((slug) => ({
+          slug,
+          name: slug,
+          isCustom: false,
+          capabilities: null,
+        })),
+        slashCommands: [],
+        skills: [],
+        ...(neon !== null && carbon !== null
+          ? {
+              usageLimits: {
+                checkedAt,
+                windows: [
+                  { id: "gemini-weekly", kind: "weekly", label: "Neon", usedPercent: neon },
+                  {
+                    id: "gemini-carbon-weekly",
+                    kind: "weekly",
+                    label: "Carbon",
+                    usedPercent: carbon,
+                  },
+                ],
+              },
+            }
+          : {}),
+      };
+      const harness = clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched,
+        providers: [provider],
+      });
+      const { projectId, projectDefaults } = harness;
+      projectDefaults.model = null;
+      const dependencies = Layer.merge(
+        harness.dependencies,
+        ServerSettings.layerTest({
+          providerInstances: { [instanceId]: { driver: provider.driver, enabled: true } },
+        }),
+      );
+      const toolkit = yield* ProjectToolkit.pipe(
+        Effect.provide(
+          McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+            Layer.provide(dependencies),
+          ),
+        ),
+      );
+      const result = yield* toolkit
+        .handle("t3_thread_launch", { projectId, title: "Quota recommendation" })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+      if (expected === null) {
+        expect(result.at(-1)?.result).toMatchObject({
+          code: "invalid_request",
+          message: expect.stringContaining(
+            "Pass modelSelection: the project has no default model.",
+          ),
+        });
+        expect(launched).toHaveLength(0);
+        return;
+      }
+      const modelSelection = { instanceId, model: expected };
+      expect(result.at(-1)?.result).toMatchObject({ modelSelection });
+      expect(launched[0]?.modelSelection).toEqual(modelSelection);
+    }),
+);
+
 it.effect("creating a project through MCP refuses a model default instead of dropping it", () =>
   Effect.gen(function* () {
     const harness = clientLaunchHarness({ runtimeModeCeiling: "full-access", launched: [] });

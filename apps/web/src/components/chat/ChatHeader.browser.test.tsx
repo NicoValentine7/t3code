@@ -100,3 +100,51 @@ it("keeps the Escape that cancels a rename from also reaching window shortcuts",
   expect(persisted.title).toBe("New thread");
   expect(windowEscapes).toEqual([true]);
 });
+
+it("toggles the side chat from the header's icon button in one click", async () => {
+  const onToggle = vi.fn();
+  const withSideChat = (state: "none" | "minimized" | "expanded") => (
+    <ChatHeader
+      activeThreadEnvironmentId={EnvironmentId.make("environment")}
+      activeThreadId={ThreadId.make("thread")}
+      activeThreadTitle="New thread"
+      isServerThread
+      projectCwd="/workspace/project"
+      sideChat={{ state, disabledReason: null, shortcutLabel: "⌘⌥⇧S", onToggle }}
+    />
+  );
+  await using screen = await render(withSideChat("none"));
+  const open = screen.getByRole("button", { name: "Open side chat" });
+  expect(open.element().textContent?.trim()).toBe("");
+  await open.click();
+  expect(onToggle).toHaveBeenCalledOnce();
+
+  await screen.rerender(withSideChat("expanded"));
+  const minimize = screen.getByRole("button", { name: "Minimize side chat" });
+  await expect.element(minimize).toHaveAttribute("aria-pressed", "true");
+  await minimize.click();
+  expect(onToggle).toHaveBeenCalledTimes(2);
+});
+
+it("keeps the side chat button inert while side chats are unavailable", async () => {
+  const onToggle = vi.fn();
+  await using screen = await render(
+    <ChatHeader
+      activeThreadEnvironmentId={EnvironmentId.make("environment")}
+      activeThreadId={ThreadId.make("thread")}
+      activeThreadTitle="New thread"
+      isServerThread
+      projectCwd="/workspace/project"
+      sideChat={{
+        state: "none",
+        disabledReason: "Side chats start after the first message.",
+        shortcutLabel: null,
+        onToggle,
+      }}
+    />,
+  );
+  const button = screen.getByRole("button", { name: "Open side chat" });
+  await expect.element(button).toHaveAttribute("aria-disabled", "true");
+  (button.element() as HTMLElement).click();
+  expect(onToggle).not.toHaveBeenCalled();
+});

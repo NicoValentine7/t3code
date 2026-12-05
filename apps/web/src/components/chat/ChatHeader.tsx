@@ -11,7 +11,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { useGT } from "gt-react";
-import { ChevronDownIcon } from "lucide-react";
+import { ChevronDownIcon, PictureInPicture2Icon } from "lucide-react";
 import {
   memo,
   useRef,
@@ -37,6 +37,54 @@ interface ChatHeaderProps {
   projectCwd: string | null;
   onOpenProjectSettings?: (() => void) | undefined;
   onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
+  sideChat?: SideChatToggleProps | undefined;
+}
+
+export interface SideChatToggleProps {
+  /** "none": no side chat yet, "minimized": all collapsed to pills, "expanded": one is open. */
+  readonly state: "none" | "minimized" | "expanded";
+  readonly disabledReason: string | null;
+  readonly shortcutLabel: string | null;
+  readonly onToggle: () => void;
+}
+
+function SideChatToggleButton({
+  state,
+  disabledReason,
+  shortcutLabel,
+  onToggle,
+}: SideChatToggleProps) {
+  const gt = useGT();
+  const action = state === "expanded" ? gt`Minimize side chat` : gt`Open side chat`;
+  const label = disabledReason ?? (shortcutLabel ? `${action} (${shortcutLabel})` : action);
+  return (
+    <SharedTooltipTrigger
+      side="bottom"
+      render={
+        <button
+          type="button"
+          aria-label={action}
+          aria-pressed={state === "expanded"}
+          aria-disabled={disabledReason !== null || undefined}
+          data-side-chat-state={state}
+          onClick={() => {
+            if (disabledReason === null) onToggle();
+          }}
+          className="relative ml-2 inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors [-webkit-app-region:no-drag] hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-disabled:cursor-not-allowed aria-disabled:opacity-40 aria-disabled:hover:bg-transparent aria-pressed:text-foreground"
+        />
+      }
+      label={label}
+    >
+      <PictureInPicture2Icon aria-hidden className="size-4" />
+      {state !== "none" ? (
+        <span
+          aria-hidden
+          data-side-chat-active-dot
+          className="absolute top-1 right-1 size-1.5 rounded-full bg-primary"
+        />
+      ) : null}
+    </SharedTooltipTrigger>
+  );
 }
 
 function resolveRenameCommit(input: {
@@ -57,6 +105,7 @@ export const ChatHeader = memo(function ChatHeader({
   projectCwd,
   onOpenProjectSettings,
   onFindInThread,
+  sideChat,
 }: ChatHeaderProps) {
   const gt = useGT();
   const activeThreadRef = scopeThreadRef(activeThreadEnvironmentId, activeThreadId);
@@ -238,6 +287,12 @@ export const ChatHeader = memo(function ChatHeader({
           {activeThreadTitle}
         </SharedTooltipTrigger>
       )}
+      {sideChat ? (
+        <>
+          <span className="flex-1" />
+          <SideChatToggleButton {...sideChat} />
+        </>
+      ) : null}
     </div>
   );
 });

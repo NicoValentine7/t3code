@@ -2965,6 +2965,21 @@ export default function ChatView(props: ChatViewProps) {
   const openSideChatStable = useStableCallback(() => {
     if (sideChat.available && sideChatDisabledReason === null) void sideChat.open();
   });
+  // The header's PiP button: minimize an open side chat, re-expand the latest pill, or start one.
+  const toggleSideChatStable = useStableCallback(() => {
+    if (!activeThreadRef) return;
+    const floating = rightPanelState.floatingSideChats;
+    if (floating?.expandedId) {
+      useRightPanelStore.getState().minimizeFloatingSideChat(activeThreadRef);
+      return;
+    }
+    const latest = floating?.surfaces.at(-1);
+    if (latest) {
+      useRightPanelStore.getState().openFloatingSideChat(activeThreadRef, latest.threadId);
+      return;
+    }
+    openSideChatStable();
+  });
 
   const openPanelFromPalette = useEffectEvent((target: ScopedThreadRef, panel: ChatPanelAction) => {
     if (activeThreadRef === null || scopedThreadKey(target) !== routeThreadKey) return;
@@ -3580,6 +3595,20 @@ export default function ChatView(props: ChatViewProps) {
                 ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
                 : {})}
               {...(threadFindEnabled ? { onFindInThread: openThreadFindStable } : {})}
+              {...(sideChatsOffered && isServerThread
+                ? {
+                    sideChat: {
+                      state: !rightPanelState.floatingSideChats?.surfaces.length
+                        ? "none"
+                        : rightPanelState.floatingSideChats.expandedId
+                          ? "expanded"
+                          : "minimized",
+                      disabledReason: sideChatDisabledReason,
+                      shortcutLabel: shortcutLabelForCommand(keybindings, "chat.openSideChat"),
+                      onToggle: toggleSideChatStable,
+                    },
+                  }
+                : {})}
             />
             {isServerThread ? (
               <ThreadRelationshipsPanel

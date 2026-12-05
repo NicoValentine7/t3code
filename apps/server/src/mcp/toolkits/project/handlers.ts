@@ -8,6 +8,7 @@ import {
   ProjectId,
   type TaskFolderError,
   type Project as ProjectRecord,
+  resolveProjectProviderInstanceEnabled,
   type ServerProvider,
   T3_PROJECT_FILE_NAME,
 } from "@t3tools/contracts";
@@ -33,7 +34,12 @@ import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as DateTime from "effect/DateTime";
-import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
+import {
+  evaluateProviderQuota,
+  isQuotaRoutingProvider,
+  recommendEntryModel,
+  resolveNewThreadModelSelection,
+} from "@t3tools/shared/usageLimits";
 import {
   resolveProjectFileBackedSetting,
   resolveProjectSettings,
@@ -53,6 +59,19 @@ import { newCommandId, readCaller, resolveProjectId, unavailable } from "../../t
 import { ProjectToolkit } from "./tools.ts";
 
 const isAboveCeilingError = Schema.is(OrchestratorRuntimeModeAboveCeilingError);
+
+function selectAutomaticLaunchModel(providers: readonly ServerProvider[], now: number) {
+  const recommended = recommendEntryModel(providers, now);
+  if (recommended !== undefined) return recommended.selection;
+
+  for (const provider of providers.filter(isQuotaRoutingProvider)) {
+    const model = provider.models.find(
+      ({ slug }) => evaluateProviderQuota(provider, now, slug).health !== "exhausted",
+    );
+    if (model !== undefined) return { instanceId: provider.instanceId, model: model.slug };
+  }
+  return undefined;
+}
 
 function projectFailure(error: Project.ProjectServiceError) {
   if (error._tag === "ProjectOperationError") return unavailable();
@@ -434,23 +453,36 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         // project's effective defaults, as the composer does. Its mode stays
         // within the ceiling it was approved with.
         const projectDefaults = caller === undefined ? projectSettings : undefined;
-        let modelSelection =
-          launchedModel ??
-          validatedModelSelection ??
-          caller?.modelSelection ??
-          (projectDefaults
-            ? resolveNewThreadModelSelection({
-                defaultSelection: projectDefaults.defaultModelSelection,
-                fallbackSelection: projectDefaults.fallbackModelSelection,
-                providers: yield* ProviderRegistry.ProviderRegistry.pipe(
-                  Effect.flatMap((registry) => registry.getProviders),
+        let modelSelection = launchedModel ?? validatedModelSelection ?? caller?.modelSelection;
+        if (modelSelection === undefined && projectDefaults !== undefined) {
+          const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
+          const now = DateTime.toEpochMillis(yield* DateTime.now);
+          const { selection } = resolveNewThreadModelSelection({
+            defaultSelection: projectDefaults.defaultModelSelection,
+            fallbackSelection: projectDefaults.fallbackModelSelection,
+            providers,
+            settings: projectDefaults,
+            projectId,
+            now,
+          });
+          modelSelection =
+            selection ??
+            selectAutomaticLaunchModel(
+              OrchestrationMcp.withWorkspaceModels(
+                providers,
+                strategy?.type === "existing_worktree"
+                  ? strategy.worktreePath
+                  : project?.workspaceRoot,
+              ).filter((provider) =>
+                resolveProjectProviderInstanceEnabled(
+                  projectDefaults,
+                  projectId,
+                  provider.instanceId,
                 ),
-                settings: projectDefaults,
-                projectId,
-                now: DateTime.toEpochMillis(yield* DateTime.now),
-              }).selection
-            : null) ??
-          undefined;
+              ),
+              now,
+            );
+        }
         if (modelSelection === undefined)
           return yield* new OrchestratorMcpFailure({
             code: "invalid_request",
