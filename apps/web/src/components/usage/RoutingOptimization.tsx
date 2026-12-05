@@ -24,6 +24,29 @@ function routingMetricDelta(
     : Math.round((latest - previous) * 10) / 10;
 }
 
+function Sparkline({ values }: { values: readonly (number | undefined)[] }) {
+  const points = values.flatMap((value, index) =>
+    value === undefined ? [] : [`${(index / Math.max(values.length - 1, 1)) * 100},${100 - value}`],
+  );
+  if (points.length < 2) return null;
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 100 100"
+      preserveAspectRatio="none"
+      className="mt-auto h-6 w-full text-muted-foreground/60"
+    >
+      <polyline
+        points={points.join(" ")}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={1.5}
+        vectorEffect="non-scaling-stroke"
+      />
+    </svg>
+  );
+}
+
 export function RoutingAuditTrend({ history }: { history: RoutingAuditHistory }) {
   const gt = useGT();
   const m = useMessages();
@@ -53,53 +76,29 @@ export function RoutingAuditTrend({ history }: { history: RoutingAuditHistory })
               const current = latest[key];
               const delta = routingMetricDelta(history.snapshots, key);
               return (
-                <div key={key} className="flex min-w-0 flex-col gap-1 rounded-md bg-muted/55 p-2">
-                  <h4 className="font-medium">{m(label)}</h4>
-                  <div className="flex items-baseline gap-2 tabular-nums">
-                    <span className="text-base font-semibold">
+                <div key={key} className="flex min-w-0 flex-col gap-1 rounded-lg bg-muted/40 p-3">
+                  <h4 className="text-muted-foreground">{m(label)}</h4>
+                  <div className="flex items-baseline justify-between gap-2 tabular-nums">
+                    <span className="text-lg font-semibold">
                       {current === undefined ? gt`Unavailable` : percentage.format(current / 100)}
                     </span>
                     {delta !== null && (
                       <span
-                        className={
+                        className={`whitespace-nowrap ${
                           delta < 0
                             ? "text-success"
                             : delta > 0
                               ? "text-warning"
                               : "text-muted-foreground"
-                        }
+                        }`}
                       >
                         {gt`Δ ${{ delta: deltaFormat.format(delta) }} pp`}
                       </span>
                     )}
                   </div>
-                  <ol className="mt-auto flex h-7 items-end gap-0.5">
-                    {history.snapshots.slice(-12).map((snapshot, index) => {
-                      const value = snapshot[key];
-                      if (value === undefined)
-                        return (
-                          <li
-                            aria-hidden="true"
-                            className="min-w-0 flex-1"
-                            key={`${snapshot.timestamp}:${snapshot.version}`}
-                          />
-                        );
-                      const label = `${time.format(new Date(snapshot.timestamp))} · ${percentage.format(value / 100)}`;
-                      return (
-                        <li
-                          className="min-w-0 flex-1 rounded-t-sm bg-primary/50"
-                          key={`${snapshot.timestamp}:${snapshot.version}`}
-                          style={{
-                            height: `max(2px, ${value}%)`,
-                            opacity:
-                              index === Math.min(history.snapshots.length, 12) - 1 ? 1 : 0.55,
-                          }}
-                        >
-                          <span className="sr-only">{label}</span>
-                        </li>
-                      );
-                    })}
-                  </ol>
+                  <Sparkline
+                    values={history.snapshots.slice(-12).map((snapshot) => snapshot[key])}
+                  />
                 </div>
               );
             })}
@@ -114,11 +113,8 @@ function EnvironmentRoutingAudit({ environmentId }: Pick<EnvironmentUsageStatus,
   const gt = useGT();
   const audit = useAtomValue(serverEnvironment.routingAudit({ environmentId, input: {} }));
   if (AsyncResult.isSuccess(audit)) return <RoutingAuditTrend history={audit.value} />;
-  return (
-    <p className="text-muted-foreground">
-      {AsyncResult.isFailure(audit) ? gt`Routing audit unavailable` : gt`Loading routing audit…`}
-    </p>
-  );
+  if (AsyncResult.isFailure(audit)) return null;
+  return <p className="text-muted-foreground">{gt`Loading routing audit…`}</p>;
 }
 
 export function RoutingOptimization({
