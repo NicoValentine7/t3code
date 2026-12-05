@@ -8159,9 +8159,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         taskIds: delivery.taskIds,
       };
     }
-    // A steer that switches provider needs a new turn. A provider that cannot restart its
-    // turn for new input takes it after the turn, like a provider that cannot steer at all.
-    // An explicit steer that Stop reached still fails below.
     if (dispatchMode.type === "steer_active" && command.modelSelection !== undefined) {
       const targetRunId = dispatchMode.targetRunId;
       const target = projection.runs.find((run) => run.id === targetRunId);
@@ -8179,6 +8176,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             mapDispatchError(command),
           )).turns;
         if (providerSwitchWaitsForTurn(turns)) {
+          const targetMessage = projection.messages.find(
+            (message) => message.id === target.userMessageId,
+          );
+          if (
+            isLiveRun(target) &&
+            turns.supportsInterrupt &&
+            (targetMessage === undefined || !isNativeMaintenanceCommand(targetMessage)) &&
+            !isNativeMaintenanceCommand(command)
+          ) {
+            queuedRunStop = {
+              runId: target.id,
+              reason: "Stopped to switch provider",
+              skipsHeldQueue: true,
+            };
+          }
           dispatchMode = { type: "queue_after_active" };
         }
       }
@@ -12890,6 +12902,47 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         reason: "Stopped to apply /goal",
         now,
       });
+    }
+    if (
+      target !== undefined &&
+      isLiveRun(target) &&
+      target.providerInstanceId !== modelSelection.instanceId &&
+      (targetMessage === undefined || !isNativeMaintenanceCommand(targetMessage)) &&
+      !(yield* stopReachedRun(command, command.threadId, target.id))
+    ) {
+      const turns =
+        providerTurnCapabilities(projection, target) ??
+        (yield* providerAdapters.get(target.providerInstanceId).pipe(
+          Effect.flatMap((adapter) => adapter.getCapabilities()),
+          mapDispatchError(command),
+        )).turns;
+      if (turns.supportsInterrupt && providerSwitchWaitsForTurn(turns)) {
+        yield* ensureSteeringMessage(command, queuedMessage);
+        const { steerWhenReadyRunId: _, ...queued } = queuedRun;
+        yield* emitEvent({
+          type: "run.updated",
+          threadId: command.threadId,
+          runId: queuedRun.id,
+          nodeId: queuedRootNode.id,
+          providerInstanceId: queuedRun.providerInstanceId,
+          occurredAt: now,
+          payload: {
+            ...queued,
+            queuePosition: 1,
+            ...(queued.queueHeld === true ? { queueHeld: false } : {}),
+          },
+        });
+        return yield* stopRunForQueuedCommand({
+          command,
+          events,
+          effects,
+          projection,
+          queuedRunId: queuedRun.id,
+          targetRunId: target.id,
+          reason: "Stopped to switch provider",
+          now,
+        });
+      }
     }
     if (
       (target?.status === "preparing" ||

@@ -106,13 +106,14 @@ export function resolveMessageDispatch(
   projection: OrchestrationV2ThreadProjection,
   message: Pick<
     Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
-    "dispatchMode" | "deliveryIntent" | "text" | "attachments"
+    "dispatchMode" | "deliveryIntent" | "text" | "attachments" | "modelSelection"
   >,
 ): MessageDispatchMode {
   const mode = resolveMessageDispatchIntent(
     projection,
     message.dispatchMode,
     message.deliveryIntent,
+    message.modelSelection?.instanceId,
   );
   // A provider runs a steered command in place of the turn's task, so commands wait.
   return mode.type === "steer_active" && isSlashCommand(message)
@@ -125,6 +126,7 @@ export function resolveMessageDispatchIntent(
   projection: OrchestrationV2ThreadProjection,
   requestedMode: MessageDispatchMode,
   deliveryIntent?: "auto" | "steer" | "restart",
+  requestedProviderInstanceId?: ProviderInstanceId,
 ): MessageDispatchMode {
   const mode = resolveDeliveryIntent(projection, requestedMode, deliveryIntent);
   if (mode.type !== "steer_active") return mode;
@@ -134,14 +136,22 @@ export function resolveMessageDispatchIntent(
   if (targetMessage !== undefined && isNativeMaintenanceCommand(targetMessage)) {
     return { type: "queue_after_active" };
   }
-  // A provider that can neither steer nor restart its turn takes the message after the turn.
   const turns =
     target === undefined || !isActiveRun(target)
       ? undefined
       : providerTurnCapabilities(projection, target);
-  return turns !== undefined && !turns.supportsActiveSteering && providerSwitchWaitsForTurn(turns)
-    ? { type: "queue_after_active" }
-    : mode;
+  const switchesProvider =
+    requestedProviderInstanceId !== undefined &&
+    requestedProviderInstanceId !== target?.providerInstanceId;
+  if (
+    turns !== undefined &&
+    !turns.supportsActiveSteering &&
+    providerSwitchWaitsForTurn(turns) &&
+    !(switchesProvider && turns.supportsInterrupt)
+  ) {
+    return { type: "queue_after_active" };
+  }
+  return mode;
 }
 
 /** A run that still owns the thread's provider turn. */
@@ -177,7 +187,7 @@ export function followUpOwnerRun(
   );
 }
 
-/** A provider that cannot restart its turn for new input runs a provider switch after the turn. */
+/** Whether a cross-provider steer needs a separate queued turn. */
 export function providerSwitchWaitsForTurn(
   turns: OrchestrationV2ProviderCapabilities["turns"],
 ): boolean {
@@ -188,7 +198,7 @@ export function providerSwitchWaitsForTurn(
 }
 
 export function providerTurnCapabilities(
-  projection: OrchestrationV2ThreadProjection,
+  projection: Pick<OrchestrationV2ThreadProjection, "providerThreads" | "providerSessions">,
   run: OrchestrationV2Run,
 ) {
   const providerThread = projection.providerThreads.find(
