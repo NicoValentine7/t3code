@@ -1036,6 +1036,7 @@ const makeAdvertisedCompactionHarness = Effect.fnUntraced(function* (
 });
 
 const runFormElicitation = (input: {
+  readonly steerWhileWaiting?: boolean;
   readonly name: string;
   readonly requestedSchema: unknown;
   readonly answer: (
@@ -1057,6 +1058,7 @@ const runFormElicitation = (input: {
       flavor: {
         driver: ACP_TEST_DRIVER,
         capabilities: AcpProviderCapabilitiesV2,
+        steersWithPrompt: () => input.steerWhileWaiting === true,
         makeRuntime: makeMockRuntime({
           childProcessSpawner,
           mockAgentPath,
@@ -1104,6 +1106,34 @@ const runFormElicitation = (input: {
     );
     let questions: ReadonlyArray<OrchestrationV2UserInputQuestion> | undefined;
     if (first.type === "turn_item.updated" && first.turnItem.type === "user_input_request") {
+      if (input.steerWhileWaiting) {
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const steer = yield* Effect.result(
+          runtime.steerTurn({
+            threadId,
+            runId: RunId.make("run-steer"),
+            providerThread,
+            providerTurnId: idAllocator.derive.providerTurn({
+              driver: ACP_TEST_DRIVER,
+              nativeTurnId: acpScopedNativeId(
+                instanceId,
+                `${providerThread.nativeThreadRef?.nativeId}:turn:1`,
+              ),
+            }),
+            message: {
+              createdBy: "user",
+              creationSource: "web",
+              messageId: MessageId.make("follow-up"),
+              text: "follow up",
+              attachments: [],
+            },
+          }),
+        );
+        assert.equal(
+          steer._tag === "Failure" && steer.failure._tag,
+          "ProviderAdapterSteerDeclinedError",
+        );
+      }
       questions = first.turnItem.questions;
       const answers = input.answer(questions);
       yield* runtime.respondToRuntimeRequest({
@@ -9413,6 +9443,21 @@ describe("AcpAdapterV2", () => {
       yield* Deferred.succeed(releaseResponseAcknowledgement, undefined);
       yield* Fiber.join(responseFiber);
       yield* Fiber.join(interruptFiber);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.live("declines a prompt steer while a form waits and still delivers the answer", () =>
+    Effect.gen(function* () {
+      const result = yield* runFormElicitation({
+        name: "pending-steer",
+        steerWhileWaiting: true,
+        requestedSchema: {
+          type: "object",
+          properties: { color: { type: "string", enum: ["red", "green"] } },
+        },
+        answer: () => ({ color: "red" }),
+      });
+      assert.deepEqual(result.response, { action: "accept", content: { color: "red" } });
     }).pipe(Effect.provide(layerTest)),
   );
 

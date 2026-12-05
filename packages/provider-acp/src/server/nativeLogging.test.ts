@@ -39,13 +39,21 @@ nodeServicesIt("ACP native logging", (it) => {
         method: "session/prompt",
         payload: { prompt: secret, sessionId: secret },
         status: "failed",
-        cause: Cause.fail(AcpErrors.AcpRequestError.internalError(secret, { token: secret })),
+        cause: Cause.fail(
+          AcpErrors.AcpRequestError.internalError(
+            `the running prompt is waiting for a permission or question answer: ${secret}`,
+            { token: secret },
+          ),
+        ),
       });
       const serialized = encodeUnknownJson(records);
       assert.notInclude(serialized, secret);
       assert.include(serialized, '"method":"session/prompt"');
       assert.include(serialized, '"errorTag":"AcpRequestError"');
       assert.include(serialized, '"reasonCount":1');
+      assert.include(serialized, '"rpcCode":-32603');
+      assert.include(serialized, '"reason":"pending_agent_request"');
+      assert.include(serialized, '"traceId":');
     }),
   );
 

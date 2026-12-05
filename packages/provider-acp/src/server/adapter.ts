@@ -11553,6 +11553,22 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 generation,
                 Effect.gen(function* () {
                   if (context.finalized || context.interrupted) return false;
+                  // A second session/prompt cannot answer an outstanding agent request.
+                  // Decline before releasing the original prompt so the host queues the steer.
+                  if (
+                    (yield* Ref.get(pendingRuntimeRequests)).size > 0 ||
+                    (yield* Ref.get(nativeResponseAcknowledgements)).size > 0
+                  ) {
+                    yield* Effect.annotateCurrentSpan(
+                      "acp.steer.disposition",
+                      "queued_behind_request",
+                    );
+                    return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                      driver,
+                      providerThreadId: turnInput.providerThread.id,
+                      providerTurnId: turnInput.providerTurnId,
+                    });
+                  }
                   const compactionMarker = (yield* Ref.get(compactionMarkers)).get(
                     context.nativeThreadId,
                   );
@@ -12089,7 +12105,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             (effect, turnInput) =>
               effect.pipe(
                 Effect.mapError((cause) =>
-                  cause._tag === "ProviderAdapterSteerRunUnsupportedError"
+                  cause._tag === "ProviderAdapterSteerRunUnsupportedError" ||
+                  cause._tag === "ProviderAdapterSteerDeclinedError"
                     ? cause
                     : new ProviderAdapter.ProviderAdapterSteerRunError({
                         driver,
