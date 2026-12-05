@@ -308,6 +308,7 @@ import {
 } from "../state/entities";
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
+import { PinnedMessageChips } from "./chat/PinnedMessageChips";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
 import {
@@ -3875,6 +3876,12 @@ export default function ChatView(props: ChatViewProps) {
                                 }
                               />
                             ) : null}
+                            {!composerMounted ? null : (
+                              <PinnedMessageChips
+                                threadKey={activeThreadKey}
+                                cwd={gitCwd ?? undefined}
+                              />
+                            )}
                             {!composerMounted ? null : (
                               <ChatComposer
                                 canOperateThread={canOperateThread}

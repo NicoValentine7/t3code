@@ -90,6 +90,7 @@ import * as EventSink from "./EventSink.ts";
 import * as ProviderRuntimeRecoveryService from "./ProviderRuntimeRecoveryService.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionReplay from "./testkit/ProjectionReplay.ts";
+import { providerSnapshotWithoutModels } from "./testkit/providerSnapshot.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as PullRequestWatchReactor from "./PullRequestWatchReactor.ts";
 import { PULL_REQUEST_WATCH_WAKE_LIMIT } from "./pullRequestWatch.ts";
@@ -174,7 +175,7 @@ const providerInstance = {
   },
   displayName: "Codex test",
   enabled: true,
-  snapshot: { getSnapshot: Effect.succeed({}) } as unknown as ProviderInstance["snapshot"],
+  snapshot: providerSnapshotWithoutModels(modelSelection.instanceId, driver),
   orchestrationAdapter,
   textGeneration: {} as ProviderInstance["textGeneration"],
 } satisfies ProviderInstance;
@@ -186,6 +187,7 @@ const alternateProviderInstance = {
     continuationKey: "codex:test:alternate",
   },
   displayName: "Codex alternate test",
+  snapshot: providerSnapshotWithoutModels(alternateInstanceId, driver),
   orchestrationAdapter: {
     ...orchestrationAdapter,
     instanceId: alternateInstanceId,
@@ -199,6 +201,7 @@ const claudeProviderInstance = {
   driverKind: claudeDriver,
   continuationIdentity: { driverKind: claudeDriver, continuationKey: "claude:test" },
   displayName: "Claude test",
+  snapshot: providerSnapshotWithoutModels(claudeInstanceId, claudeDriver),
   orchestrationAdapter: {
     ...orchestrationAdapter,
     instanceId: claudeInstanceId,
@@ -214,6 +217,7 @@ const antigravityProviderInstance = {
   driverKind: antigravityDriver,
   continuationIdentity: { driverKind: antigravityDriver, continuationKey: "antigravity:test" },
   displayName: "Antigravity test",
+  snapshot: providerSnapshotWithoutModels(antigravityInstanceId, antigravityDriver),
   orchestrationAdapter: {
     ...orchestrationAdapter,
     instanceId: antigravityInstanceId,

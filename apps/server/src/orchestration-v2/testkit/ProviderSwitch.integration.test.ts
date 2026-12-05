@@ -72,6 +72,7 @@ import * as ProviderReplayHarness from "./ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as EffectAcpErrors from "effect-acp/errors";
+import { contextBoundaryOrdinal } from "../contextBoundary.ts";
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -5375,6 +5376,260 @@ describe("orchestration v2 provider switching", () => {
               },
               layerRegistry,
             ),
+          ),
+        );
+      }),
+  );
+
+  it.live.each(["immediate", "queued", "size", "background work"] as const)(
+    "rolls over the same conversation with a portable handoff (%s)",
+    (variant) =>
+      Effect.gen(function* () {
+        const cwd = yield* checkpointWorkspace("automatic-rollover");
+        const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const closedSessions = yield* Ref.make<ReadonlyArray<string>>([]);
+        const nativeThreadGeneration = yield* Ref.make(0);
+        const backgroundWork = yield* Ref.make(false);
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const layerRegistry = ProviderAdapterRegistry.layerSingle(
+          makeTestAdapter({
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            driver: CLAUDE_DRIVER,
+            capabilities: ClaudeProviderCapabilitiesV2,
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            responseByRunOrdinal:
+              variant === "size"
+                ? { 2: "x".repeat(180_000), 4: "y".repeat(180_000) }
+                : variant === "background work"
+                  ? { 2: "x".repeat(180_000) }
+                  : {},
+            capturedTurns,
+            closedSessions,
+            nativeThreadGeneration,
+            backgroundWork,
+            ...(variant === "queued"
+              ? { holdFirstTurn: started, releaseFirstTurn: release, holdRunOrdinal: 19 }
+              : {}),
+          }),
+        );
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const send = (ordinal: number, text: string, freshContext = false) =>
+            orchestrator.dispatch({
+              type: "message.dispatch",
+              createdBy: "user",
+              creationSource: "web",
+              commandId: CommandId.make(`automatic:${ordinal}`),
+              threadId,
+              messageId: MessageId.make(`automatic:${ordinal}`),
+              text,
+              attachments: [],
+              dispatchMode: { type: "queue_after_active" },
+              ...(freshContext ? { freshContext: true } : {}),
+            });
+          const drain = () => worker.drain().pipe(Effect.andThen(waitForIdle(threadId)));
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make("automatic:create"),
+            threadId,
+            projectId,
+            title: "Automatic rollover",
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: cwd,
+          });
+          yield* send(1, "Retired context marker");
+          yield* drain();
+          yield* send(2, "Kept context marker", true);
+          const cleared = yield* drain();
+          assert.equal(cleared.runs.at(-1)?.contextHandoffId, null);
+          const startingSessionId = cleared.providerThreads.find(
+            (thread) => thread.id === cleared.thread.activeProviderThreadId,
+          )!.providerSessionId;
+          const lastHistoryOrdinal = variant === "size" || variant === "background work" ? 2 : 19;
+          for (let ordinal = 3; ordinal <= lastHistoryOrdinal; ordinal++) {
+            yield* send(ordinal, `Historical prompt ${ordinal}`);
+            if (variant === "queued" && ordinal === lastHistoryOrdinal) {
+              yield* Deferred.await(started);
+            } else {
+              const projection = yield* drain();
+              assert.equal(contextBoundaryOrdinal(projection), 2);
+            }
+          }
+          let rolloverOrdinal = lastHistoryOrdinal + 1;
+          if (variant === "background work") {
+            yield* Ref.set(backgroundWork, true);
+            yield* send(rolloverOrdinal, "Keep the current session while work is running");
+            const busy = yield* drain();
+            assert.equal(contextBoundaryOrdinal(busy), 2);
+            assert.equal(busy.thread.activeProviderThreadId, cleared.thread.activeProviderThreadId);
+            yield* Ref.set(backgroundWork, false);
+            rolloverOrdinal++;
+          }
+          yield* send(rolloverOrdinal, "Rollover prompt");
+          if (variant === "queued") {
+            assert.equal(
+              (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)?.status,
+              "queued",
+            );
+            yield* Deferred.succeed(release, undefined);
+          }
+          const rolled = yield* drain();
+          const rolloverRun = rolled.runs.at(-1)!;
+          assert.equal(rolled.thread.id, threadId);
+          assert.isTrue(rolloverRun.freshContext);
+          assert.equal(contextBoundaryOrdinal(rolled), rolloverOrdinal);
+          assert.notEqual(rolloverRun.providerThreadId, cleared.runs.at(-1)?.providerThreadId);
+          assert.include(yield* Ref.get(closedSessions), startingSessionId);
+          const handoff = rolled.contextHandoffs.find(
+            (row) => row.id === rolloverRun.contextHandoffId,
+          )!;
+          assert.equal(handoff.strategy, "full_thread_summary");
+          assert.deepEqual(handoff.coveredRunOrdinals, { from: 2, to: rolloverOrdinal - 1 });
+          const turns = yield* Ref.get(capturedTurns);
+          assert.notEqual(turns.at(-1)?.nativeThreadId, turns[1]?.nativeThreadId);
+          assert.include(turns.at(-1)?.text, "Kept context marker");
+          assert.include(turns.at(-1)?.text, "t3_thread_read");
+          assert.notInclude(turns.at(-1)?.text, "Retired context marker");
+          assert.isTrue(turns.at(-1)?.text.endsWith("Rollover prompt"));
+          yield* send(rolloverOrdinal + 1, "Continue with the new session");
+          const next = yield* drain();
+          assert.equal(contextBoundaryOrdinal(next), rolloverOrdinal);
+          assert.equal(next.runs.at(-1)?.providerThreadId, rolloverRun.providerThreadId);
+          if (variant === "size") {
+            yield* send(rolloverOrdinal + 2, "Second rollover prompt");
+            const second = yield* drain();
+            assert.equal(contextBoundaryOrdinal(second), rolloverOrdinal + 2);
+            assert.deepEqual(second.contextHandoffs.at(-1)?.coveredRunOrdinals, {
+              from: rolloverOrdinal,
+              to: rolloverOrdinal + 1,
+            });
+            const secondTurn = (yield* Ref.get(capturedTurns)).at(-1)!;
+            assert.include(secondTurn.text, "Kept context marker");
+            assert.notInclude(secondTurn.text, "Retired context marker");
+          }
+        }).pipe(
+          Effect.provide(
+            ProviderReplayHarness.layerWithRegistry({ name: "automatic-rollover" }, layerRegistry),
+          ),
+        );
+      }),
+  );
+
+  it.live(
+    "uses catalog effort for a relay and a short reply while keeping the thread on high",
+    () =>
+      Effect.gen(function* () {
+        const cwd = yield* checkpointWorkspace("automatic-effort");
+        const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const modelSelection = {
+          ...CLAUDE_MODEL_SELECTION,
+          options: [{ id: "effort", value: "high" }],
+        };
+        const adapter = makeTestAdapter({
+          instanceId: modelSelection.instanceId,
+          driver: CLAUDE_DRIVER,
+          capabilities: ClaudeProviderCapabilitiesV2,
+          modelSelection,
+          responseByRunOrdinal: {},
+          capturedTurns,
+          holdFirstTurn: started,
+          releaseFirstTurn: release,
+        });
+        const layerRegistry = Layer.succeed(ProviderAdapterRegistry.ProviderAdapterRegistryV2, {
+          get: () => Effect.succeed(adapter),
+          list: () => Effect.succeed([modelSelection.instanceId]),
+          getModelOptionDescriptors: () =>
+            Effect.succeed([
+              {
+                id: "effort",
+                label: "Effort",
+                type: "select",
+                options: ["low", "medium", "high"].map((value) => ({ id: value, label: value })),
+              },
+            ]),
+        });
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make("effort:create"),
+            threadId,
+            projectId,
+            title: "Automatic effort",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: cwd,
+          });
+          const prompts = [
+            "Design an initial solution",
+            "Child work finished",
+            "どう設計する？",
+            "了解",
+            "エラーが出る",
+          ] as const;
+          for (const [index, text] of prompts.entries()) {
+            const relay = index === 1;
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make(`effort:${index}`),
+              threadId,
+              messageId: MessageId.make(`effort:${index}`),
+              text,
+              attachments: [],
+              dispatchMode: { type: "queue_after_active" },
+              ...(relay
+                ? {
+                    createdBy: "agent" as const,
+                    creationSource: "server" as const,
+                    notification: {
+                      source: { kind: "system" as const },
+                      outcome: "updated" as const,
+                      summary: text,
+                    },
+                  }
+                : { createdBy: "user" as const, creationSource: "web" as const }),
+            });
+            if (index === 0) {
+              yield* Deferred.await(started);
+              continue;
+            }
+            if (relay) {
+              const waiting = yield* orchestrator.getThreadProjection(threadId);
+              assert.equal(waiting.runs.at(-1)?.status, "queued");
+              assert.deepEqual(waiting.runs.at(-1)?.modelSelection, modelSelection);
+              yield* Deferred.succeed(release, undefined);
+            }
+            yield* worker.drain();
+            const projection = yield* waitForIdle(threadId);
+            assert.deepEqual(projection.thread.modelSelection, modelSelection);
+          }
+          const turns = yield* Ref.get(capturedTurns);
+          const projection = yield* orchestrator.getThreadProjection(threadId);
+          assert.deepEqual(
+            turns.map((turn) => turn.modelSelection.options?.[0]?.value),
+            ["high", "low", "high", "medium", "high"],
+          );
+          assert.deepEqual(
+            projection.runs.map((run) => run.modelSelection.options?.[0]?.value),
+            ["high", "low", "high", "medium", "high"],
+          );
+        }).pipe(
+          Effect.provide(
+            ProviderReplayHarness.layerWithRegistry({ name: "automatic-effort" }, layerRegistry),
           ),
         );
       }),

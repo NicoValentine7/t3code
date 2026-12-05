@@ -8,8 +8,6 @@ import { UNKNOWN_SOURCE_CONTROL_CLIENT } from "@t3tools/client-runtime/source-co
 import * as Schema from "effect/Schema";
 import { mFallback, type Msg } from "gt-react";
 
-import ja from "../../i18n/translations/ja.json";
-
 import {
   filterAvailableSettingsSearchItems,
   getSettingsSearchTargetScope,
@@ -326,26 +324,9 @@ describe("searchSettings", () => {
       ["Top Span Names", "diagnostics"],
       ["Slowest Spans", "diagnostics"],
       ["Third-party notices", "open-source-licenses"],
-      ["Your dictionary", "speech-dictionary"],
     ] as const) {
       expect(searchSettings(title)[0]?.id, title).toBe(id);
     }
-  });
-
-  it("finds the shared dictionary by its displayed Japanese heading", () => {
-    const japanese: Record<string, string> = {
-      "Shared dictionary": ja["4cc78a4b83d91915"],
-      "speech voice transcription vocabulary shared dictionary team environment glossary":
-        ja["85ee6e84044167f7"],
-    };
-
-    expect(
-      searchSettings(
-        "共有辞書",
-        SETTINGS_SEARCH_ITEMS,
-        (message) => japanese[mFallback(message)] ?? mFallback(message),
-      ).map((item) => item.id),
-    ).toContain("speech-project-dictionary");
   });
 
   it("finds the project page for its Pin switch", () => {
@@ -385,7 +366,7 @@ describe("settings search targets", () => {
     expect(isSettingsSearchScopeAvailable(fallback.scope, "environment")).toBe(true);
     expect(isSettingsSearchScopeAvailable(fallback.scope, "all")).toBe(true);
     expect(isSettingsSearchScopeAvailable(fallback.scope, "project")).toBe(false);
-    for (const id of ["response-streaming", "speech-project-dictionary", "project-actions"]) {
+    for (const id of ["response-streaming", "project-actions"]) {
       expect(getSettingsSearchTargetScope(id)?.scope).toBe("project-defaults");
     }
     for (const scope of ["all", "environment", "project"] as const) {

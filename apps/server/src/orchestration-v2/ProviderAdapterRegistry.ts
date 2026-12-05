@@ -1,7 +1,9 @@
 import {
   ProviderInstanceId,
   ProviderSetupError,
+  type ModelSelection,
   type OrchestrationV2ProviderCapabilities,
+  type ProviderOptionDescriptor,
   type ServerProvider,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -49,6 +51,9 @@ export interface ProviderAdapterRegistryV2Shape {
     instanceId: ProviderInstanceId,
   ) => Effect.Effect<ProviderAdapter.ProviderAdapterV2["Service"], ProviderAdapterRegistryV2Error>;
   readonly list: () => Effect.Effect<ReadonlyArray<ProviderInstanceId>>;
+  readonly getModelOptionDescriptors?: (
+    selection: ModelSelection,
+  ) => Effect.Effect<ReadonlyArray<ProviderOptionDescriptor>>;
   readonly getMetadata?: (instanceId: ProviderInstanceId) => Effect.Effect<
     {
       readonly driver: ProviderAdapter.ProviderAdapterV2["Service"]["driver"];
@@ -158,6 +163,19 @@ export const layerFromProviderInstanceRegistry: Layer.Layer<
           Effect.map((available) => available.map((instance) => instance.instanceId)),
         );
       }),
+      getModelOptionDescriptors: Effect.fn("ProviderAdapterRegistryV2.getModelOptionDescriptors")(
+        function* ({ instanceId, model }) {
+          const instance = yield* instances.getInstance(instanceId);
+          if (instance === undefined) return [];
+          const { models } = yield* instance.snapshot.getSnapshot;
+          const entry =
+            models.find((candidate) => candidate.slug === model) ??
+            models.find((candidate) =>
+              candidate.aliases?.some((alias) => alias.toLowerCase() === model.toLowerCase()),
+            );
+          return entry?.capabilities?.optionDescriptors ?? [];
+        },
+      ),
       getMetadata: Effect.fn("ProviderAdapterRegistry.getMetadata")(function* (instanceId) {
         const instance = yield* instances.getInstance(instanceId);
         if (instance === undefined) {

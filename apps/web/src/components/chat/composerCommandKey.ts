@@ -291,7 +291,7 @@ export function composerCommandKeyHandler(input: {
         undefined,
         resolveComposerDispatchMode({
           running: phase === "running" || phase === "connecting",
-          alternateModifier: submissionIntent === "alternate",
+          alternateModifier: false,
           activeTurnDefault: followUpBehavior,
           canSteer,
         }),

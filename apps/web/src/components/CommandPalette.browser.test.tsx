@@ -149,14 +149,14 @@ describe("CommandPalette open intents", () => {
     await expect.element(page.getByPlaceholder("Search...")).toHaveFocus();
   });
 
-  it("keeps thread creation and settings in the root palette without project commands", async () => {
+  it("keeps settings in the root palette without thread creation or project commands", async () => {
     setup({ projects: [makeProject("Acme"), makeProject("Beta")] });
     await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
     openCommandPalette({});
 
     const input = page.getByPlaceholder("Search commands and threads...");
     await expect.element(input).toHaveFocus();
-    await expect.element(page.getByRole("option", { name: /^New thread$/ })).toBeVisible();
+    await expect.element(page.getByRole("option", { name: /^New thread/ })).not.toBeInTheDocument();
     await input.fill(">open settings");
     await expect.element(page.getByRole("option", { name: "Open settings" })).toBeVisible();
 
@@ -319,7 +319,8 @@ describe("CommandPalette open intents", () => {
     openCommandPalette({});
     const rootInput = page.getByPlaceholder("Search commands and threads...");
     await expect.element(rootInput).toHaveFocus();
-    await page.getByRole("option", { name: /^New thread$/ }).click();
+    await rootInput.fill(">change theme");
+    await page.getByRole("option", { name: /^Change theme/ }).click();
 
     const submenuInput = page.getByPlaceholder("Search...");
     await expect.element(submenuInput).toHaveFocus();

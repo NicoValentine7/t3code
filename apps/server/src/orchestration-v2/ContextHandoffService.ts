@@ -553,9 +553,30 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         ...input,
         threadId: input.sourceThreadId ?? input.threadId,
       });
+      const carriedHandoffIds = new Set(
+        input.runs?.flatMap((run) =>
+          run.freshContext === true && run.contextHandoffId !== null ? [run.contextHandoffId] : [],
+        ),
+      );
       const selected = selectHistory({
         messages: input.items.flatMap((item) => {
-          const message = historicalMessage(item);
+          // A prior automatic rollover's summary is the context that the boundary run started with.
+          const message =
+            item.type === "handoff" &&
+            item.strategy === "full_thread_summary" &&
+            item.summary != null &&
+            carriedHandoffIds.has(item.contextHandoffId)
+              ? {
+                  role: "assistant" as const,
+                  text: item.summary,
+                  threadId: item.threadId,
+                  runId: item.runId,
+                  itemId: item.id,
+                  providerThreadId: item.providerThreadId,
+                  status: item.status,
+                  kind: item.type,
+                }
+              : historicalMessage(item);
           return message === null
             ? []
             : [

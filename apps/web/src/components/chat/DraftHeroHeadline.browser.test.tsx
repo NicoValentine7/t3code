@@ -9,7 +9,6 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { AppRoot } from "~/AppRoot";
 // The draft route loads ChatView lazily; importing it here keeps its first transform out of the test's timeout.
 import "~/components/ChatView";
-import { openCommandPalette } from "~/commandPaletteBus";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
@@ -39,36 +38,6 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   ...(await original()),
   trackRpcRequestSent: () => {},
 }));
-
-it("opens the first and generic drafts in scratch and still accepts a chosen project", async () => {
-  using _environment = installFakeEnvironment([], {
-    extraProjects: [{ id: ProjectId.make("scratch"), title: "scratch" }],
-    scratchWorkspaceRoot: "/workspace/scratch",
-  });
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
-  const router = getRouter(createMemoryHistory({ initialEntries: ["/"] }));
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
-  await expect
-    .element(page.getByRole("heading", { name: "What should we work on?", exact: true }))
-    .toBeVisible();
-  expect(document.querySelector("[data-draft-project-trigger]")).toBeNull();
-
-  openCommandPalette({ query: "New thread" });
-  const newThread = page.getByRole("dialog").getByText("New thread", { exact: true });
-  await expect.element(newThread).toBeVisible();
-  await userEvent.click(newThread);
-  await expect
-    .element(page.getByRole("heading", { name: "What should we work on?", exact: true }))
-    .toBeVisible();
-  expect(document.querySelector("[data-draft-project-trigger]")).toBeNull();
-});
 
 it("the new-thread project picker follows the manual sidebar project order", async () => {
   using _environment = installFakeEnvironment([], {

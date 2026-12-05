@@ -64,6 +64,8 @@ import {
 } from "./SnapShotAttachmentDetails";
 import { GuestMessageName, guestBubbleClassName } from "./guestMessageStyle";
 import { MessageCopyButton } from "./MessageCopyButton";
+import { PinMessageButton } from "./PinMessageButton";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { promptLinkFor } from "../promptLinks/copyPromptLink";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 import { formatBytes } from "../../lib/formatBytes";
@@ -423,6 +425,11 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
                 <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
               )}
               <MessageCopyButton text={text} variant="ghost" />
+              <PinMessageButton
+                threadKey={ctx.threadRef ? scopedThreadKey(ctx.threadRef) : null}
+                messageId={row.message.id}
+                text={text}
+              />
               {promptLink !== null && (
                 <MessageCopyButton
                   text={promptLink}

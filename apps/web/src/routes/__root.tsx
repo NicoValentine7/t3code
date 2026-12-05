@@ -214,8 +214,8 @@ function RootRouteBranch() {
   );
   const appShell = (
     <CommandPalette>
-      {/* Setup starts with an empty workspace, so the Welcome page has no thread list. */}
-      <AppSidebarLayout showSidebar={!isWelcome}>
+      {/* The thread list has no UI; threads stay reachable through CLI/MCP and side chats. */}
+      <AppSidebarLayout showSidebar={false}>
         <Outlet />
       </AppSidebarLayout>
     </CommandPalette>
