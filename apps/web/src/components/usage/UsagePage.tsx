@@ -199,7 +199,8 @@ export function UsagePage() {
     ),
   }));
   const metric = preferences.metric;
-  const showingLimits = metric === "limits";
+  // Routing, like limits, is current state with no period.
+  const showingLimits = metric === "limits" || metric === "routing";
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [limitsNow, setLimitsNow] = useState(() => Date.now());
   const refreshingRef = useRef(false);
@@ -255,7 +256,7 @@ export function UsagePage() {
     });
   };
   const selectMetric = (nextMetric: UsageMetric) => {
-    if (nextMetric === "limits") setLimitsNow(Date.now());
+    if (nextMetric === "limits" || nextMetric === "routing") setLimitsNow(Date.now());
     updatePreferences({ metric: nextMetric });
   };
   const refreshLimits = (automatic = false) =>
@@ -519,7 +520,6 @@ export function UsagePage() {
 
         <ScrollArea className="min-h-0 flex-1" observeContent>
           <WorkspacePageContainer width="wide" className="@container/usage-body">
-            <RoutingOptimization environments={selectedEnvironments} now={limitsNow} />
             {accessPrompts.length > 0 ? (
               <UsageAccessQuestion prompts={accessPrompts} />
             ) : selectedEnvironments.length === 0 ? (
@@ -532,6 +532,8 @@ export function UsagePage() {
                     ? gt`Select an environment to see limits.`
                     : gt`Select an environment to see usage.`}
               </p>
+            ) : metric === "routing" ? (
+              <RoutingOptimization environments={selectedEnvironments} now={limitsNow} />
             ) : showingLimits ? (
               <UsageLimitsSection
                 selectedEnvironmentIds={selectedEnvironmentIds}

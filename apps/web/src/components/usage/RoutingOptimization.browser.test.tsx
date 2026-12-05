@@ -134,8 +134,21 @@ describe("routing optimization", () => {
     await expect.element(screen.getByText("No routing audit history yet")).toBeVisible();
   });
 
-  it("shows the routing card in the default Limits view without diagnostics access", async () => {
+  it("keeps the routing card on its own tab, out of the Limits view", async () => {
     localStorage.removeItem("t3code:usage-page-preferences:v1");
+    await using _screen = await render(<UsagePage />, { router: "/usage" });
+    const usage = page.getByRole("dialog", { name: "Usage" });
+    await expect.element(usage.getByRole("button", { name: "Refresh limits" })).toBeVisible();
+    await expect
+      .element(usage.getByRole("region", { name: "Automatic routing and trends" }))
+      .not.toBeInTheDocument();
+  });
+
+  it("shows the routing card on the Routing tab without diagnostics access", async () => {
+    localStorage.setItem(
+      "t3code:usage-page-preferences:v1",
+      JSON.stringify({ metric: "routing", windowDays: 30 }),
+    );
     await using _screen = await render(<UsagePage />, { router: "/usage" });
     const usage = page.getByRole("dialog", { name: "Usage" });
     await expect
