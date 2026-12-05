@@ -32,11 +32,7 @@ function header(title: string) {
         activeThreadId={ThreadId.make("thread")}
         activeThreadTitle={title}
         isServerThread
-        activeProject={null}
-        parentThreadLink={null}
-        onOpenThread={() => {}}
-        rightPanelOpen={false}
-        onNewThreadInProject={() => {}}
+        projectCwd="/workspace/project"
       />
       <div tabIndex={0}>Outside rename</div>
     </>
@@ -77,6 +73,7 @@ it("opens the thread menu on a desktop title click without waiting", async () =>
   openMenu.mockClear();
   using _bridge = stubGlobal("desktopBridge", {});
   await using screen = await render(header("New thread"));
+  await expect.element(screen.getByRole("button")).toHaveLength(1);
   await screen.getByRole("button", { name: "Thread actions for New thread" }).click();
   expect(openMenu).toHaveBeenCalledOnce();
 });

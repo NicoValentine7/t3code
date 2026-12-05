@@ -57,6 +57,13 @@ export function normalizeSelectedOptionValues(
   );
 }
 
+/** Fixed-choice native fields cannot encode a second value as text. */
+export function canSelectMultiplePendingUserInputOptions(
+  question: PendingUserInputQuestion,
+): boolean {
+  return question.multiSelect === true || question.allowCustomAnswer !== false;
+}
+
 /** The answer to submit for one question, or null while it is unanswered. */
 export function resolvePendingUserInputAnswer(
   question: PendingUserInputQuestion,
@@ -69,24 +76,23 @@ export function resolvePendingUserInputAnswer(
       : question.initialAnswer !== undefined
         ? (draft?.customAnswer ?? null)
         : normalizeDraftAnswer(draft?.customAnswer);
-  if (customAnswer !== null && customAnswer.length > 0) {
-    return customAnswer;
+  const selected = normalizeSelectedOptionValues(question, draft?.selectedOptionValues);
+  const first = selected[0];
+  if (first !== undefined) {
+    const values =
+      customAnswer === null || customAnswer.length === 0 ? selected : [...selected, customAnswer];
+    if (question.multiSelect) return values;
+    return canSelectMultiplePendingUserInputOptions(question) ? values.join("\n") : first;
   }
-  if (question.required === false && question.options.length === 0) {
+  if (customAnswer !== null) return customAnswer;
+  if (
+    (question.required === false && question.options.length === 0) ||
+    (question.allowCustomAnswer !== false && (draft?.attachmentCount ?? 0) > 0)
+  ) {
     return "";
   }
-
-  const selectedOptionValues = normalizeSelectedOptionValues(question, draft?.selectedOptionValues);
-  const fallback =
-    customAnswer ??
-    (question.allowCustomAnswer !== false && (draft?.attachmentCount ?? 0) > 0 ? "" : null);
-  if (question.multiSelect) {
-    // Checking nothing answers "none of these" unless the provider requires a choice.
-    return selectedOptionValues.length > 0
-      ? selectedOptionValues
-      : (fallback ?? (question.required ? null : []));
-  }
-  return selectedOptionValues[0] ?? fallback;
+  // Native multi-select treats an empty list as "none of these" unless a choice is required.
+  return question.multiSelect && !question.required ? [] : null;
 }
 
 export function setPendingUserInputCustomAnswer(
@@ -98,14 +104,7 @@ export function setPendingUserInputCustomAnswer(
     return draft ?? {};
   }
 
-  const selectedOptionValues =
-    question.initialAnswer !== undefined || customAnswer.trim().length > 0
-      ? undefined
-      : normalizeSelectedOptionValues(question, draft?.selectedOptionValues);
-  return {
-    customAnswer,
-    ...(selectedOptionValues && selectedOptionValues.length > 0 ? { selectedOptionValues } : {}),
-  };
+  return { ...draft, customAnswer };
 }
 
 export function isPendingUserInputOptionSelected(
@@ -113,10 +112,6 @@ export function isPendingUserInputOptionSelected(
   draft: PendingUserInputDraftAnswer | undefined,
   optionValue: string,
 ): boolean {
-  if (question.allowCustomAnswer !== false && normalizeDraftAnswer(draft?.customAnswer)) {
-    return false;
-  }
-
   const resolvedOptionValue = resolvePendingUserInputOptionValue(question, optionValue);
   return (
     resolvedOptionValue !== null &&
@@ -137,32 +132,19 @@ export function togglePendingUserInputOptionSelection(
     return draft ?? {};
   }
 
-  if (question.multiSelect) {
-    const selectedOptionValues = normalizeSelectedOptionValues(
-      question,
-      draft?.selectedOptionValues,
-    );
-    const nextSelectedOptionValues = selectedOptionValues.includes(resolvedOptionValue)
-      ? selectedOptionValues.filter((value) => value !== resolvedOptionValue)
-      : [...selectedOptionValues, resolvedOptionValue];
+  const selected = normalizeSelectedOptionValues(question, draft?.selectedOptionValues);
+  const selectedOptionValues = selected.includes(resolvedOptionValue)
+    ? selected.filter((value) => value !== resolvedOptionValue)
+    : canSelectMultiplePendingUserInputOptions(question)
+      ? [...selected, resolvedOptionValue]
+      : [resolvedOptionValue];
 
-    return {
-      customAnswer: "",
-      ...(nextSelectedOptionValues.length > 0
-        ? { selectedOptionValues: nextSelectedOptionValues }
-        : {}),
-    };
-  }
-
-  return {
-    customAnswer: "",
-    selectedOptionValues: [resolvedOptionValue],
-  };
+  return { ...draft, selectedOptionValues };
 }
 
 /**
  * The answers to submit keyed by question id, or null while a question still needs one.
- * An optional single choice left unselected is skipped: it gets no entry.
+ * An optional choice left unanswered is skipped: it gets no entry.
  */
 export function buildPendingUserInputAnswers(
   questions: ReadonlyArray<PendingUserInputQuestion>,

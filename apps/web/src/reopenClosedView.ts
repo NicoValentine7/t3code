@@ -39,7 +39,9 @@ export function planNextReopen(
     }
     const alreadyOpen =
       entry.kind === "panel-tab"
-        ? owner.panel.isOpen && owner.panel.surfaces.some((s) => s.id === entry.surface.id)
+        ? entry.surface.kind === "thread" && entry.surface.floating
+          ? owner.panel.floatingSideChats?.surfaces.some((s) => s.id === entry.surface.id)
+          : owner.panel.isOpen && owner.panel.surfaces.some((s) => s.id === entry.surface.id)
         : owner.panel.surfaces.some(
             (s) => s.kind === "preview" && s.resourceId === entry.snapshot.tabId,
           );
@@ -158,7 +160,8 @@ export async function reopenClosedView(
       panels.openIssue(ref, surface);
       break;
     case "thread":
-      panels.openThread(ref, surface.threadId);
+      if (surface.floating) panels.openFloatingSideChat(ref, surface.threadId);
+      else panels.openThread(ref, surface.threadId);
       break;
     case "linked-thread":
       panels.openLinkedThread(ref, surface);

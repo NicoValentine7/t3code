@@ -928,7 +928,7 @@ describe("MessagesTimeline work rows", () => {
     });
   });
 
-  it("keeps expanded tool output outside the row's toggle button", async () => {
+  it("keeps command output collapsed until opening the row", async () => {
     setup();
     await using screen = await renderTimeline([
       work("tool-command", {
@@ -940,6 +940,8 @@ describe("MessagesTimeline work rows", () => {
       }),
     ]);
     const toggle = screen.button(/npm test/);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.text()).not.toContain("TOOL_OUTPUT_MARKER");
     await click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     const output = [...document.querySelectorAll("pre")].find((pre) =>
@@ -948,6 +950,9 @@ describe("MessagesTimeline work rows", () => {
     expect(output).toBeDefined();
     expect(output!.closest('[role="button"]')).toBeNull();
     expect(document.getElementById(toggle.getAttribute("aria-controls") ?? "")).toContain(output);
+    await click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.text()).not.toContain("TOOL_OUTPUT_MARKER");
   });
   it("opens a web search result in the thread's Browser when links open in T3 Code", async () => {
     setup();

@@ -1,6 +1,11 @@
 import * as Schema from "effect/Schema";
 
-import { ForwardCompatibleArray, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  ForwardCompatibleArray,
+  IsoDateTime,
+  NonNegativeInt,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 
 /** Bump for incompatible UsageSummary changes; skipped unknown array variants need no bump. */
@@ -185,3 +190,24 @@ export class UsageReadError extends Schema.TaggedError<UsageReadError>()("UsageR
     return `Usage read failed (${this.reason}): ${this.detail}`;
   }
 }
+
+const RoutingAuditPercent = Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100 }));
+const RoutingAuditVersion = Schema.String.check(Schema.isPattern(/^v\d+(?:\.\d+){1,3}$/));
+const RoutingAuditSnapshot = Schema.Struct({
+  timestamp: IsoDateTime,
+  version: RoutingAuditVersion,
+  total: NonNegativeInt,
+  astra: RoutingAuditPercent,
+  xhighBad: RoutingAuditPercent,
+  solMedBad: RoutingAuditPercent,
+  short: Schema.optional(RoutingAuditPercent),
+  lower: Schema.optional(NonNegativeInt),
+  findingsSignature: Schema.String,
+});
+export type RoutingAuditSnapshot = typeof RoutingAuditSnapshot.Type;
+
+export const RoutingAuditHistory = Schema.Struct({
+  policyVersion: Schema.NullOr(RoutingAuditVersion),
+  snapshots: Schema.Array(RoutingAuditSnapshot),
+});
+export type RoutingAuditHistory = typeof RoutingAuditHistory.Type;

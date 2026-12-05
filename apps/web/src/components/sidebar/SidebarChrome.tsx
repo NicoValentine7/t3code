@@ -1,10 +1,10 @@
-import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
-import type { ReactNode } from "react";
-import { T, useGT } from "gt-react";
+import { ArrowLeftIcon, ArrowRightIcon, SettingsIcon } from "lucide-react";
+import { useGT } from "gt-react";
 import { memo } from "react";
-import { Link, useLocation, useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 
 import { useAtomValue } from "@effect/atom-react";
+import type { ScopedProjectRef } from "@t3tools/contracts";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { shortcutLabelForCommand } from "../../keybindings";
 import {
@@ -14,7 +14,6 @@ import {
 } from "../../navigationHistory";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
-import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
 import { T3Wordmark } from "../T3Wordmark";
 import {
   resolveEnvironmentIdentificationPillLabel,
@@ -32,15 +31,8 @@ import {
   SidebarTrigger,
   useSidebarMobile,
 } from "../ui/sidebar";
-import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
-import { readIssueListPreferences } from "../issue/issueListPreferences";
-import { IssueGlyph } from "../issue/issuePresentation";
-import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
+import { SidebarQuotaHealth } from "./SidebarQuotaHealth";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
-import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
-import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
-import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
-import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -173,7 +165,7 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
   const gt = useGT();
   return (
     <Link
-      aria-label={gt`T3 Code home`}
+      aria-label={gt`Home`}
       className={cn(
         "relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:flex",
         onBackdrop ? "text-white" : "text-foreground",
@@ -196,133 +188,47 @@ function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
         )}
       >
         {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
-        {"Code"}
+        {"Zen"}
       </span>
     </span>
   );
 }
 
-function SidebarUtilityItem({
-  icon,
-  label,
-  onClick,
+export const SidebarChromeFooter = memo(function SidebarChromeFooter({
+  defaultProjectRef,
 }: {
-  icon: ReactNode;
-  label: string;
-  onClick: () => void;
+  defaultProjectRef: ScopedProjectRef | null;
 }) {
-  return (
-    <SidebarMenuItem className="shrink-0">
-      <SharedTooltipTrigger
-        render={
-          <SidebarMenuButton aria-label={label} onClick={onClick} size="icon">
-            {icon}
-          </SidebarMenuButton>
-        }
-        label={label}
-      />
-    </SidebarMenuItem>
-  );
-}
-
-const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const navigate = useNavigate();
-  const navigateToMainApp = useNavigateToMainApp();
   const gt = useGT();
   const { isMobile, setOpenMobile } = useSidebarMobile();
-  const isOnUtilityPage = useLocation({
-    select: (location) => isSidebarUtilityPage(location.pathname),
-  });
-  const pullRequestsSupported = usePullRequestsSupported();
-  const issuesSupported = useIssuesSupported();
-  const closeMobileSidebar = () => {
-    if (isMobile) {
-      setOpenMobile(false);
-    }
-  };
-  const handlePullRequestsClick = () => {
-    closeMobileSidebar();
-    void navigate({
-      to: "/pull-requests",
-      search: readPullRequestListPreferences(),
-    });
-  };
-  const handleIssuesClick = () => {
-    closeMobileSidebar();
-    void navigate({ to: "/issues", search: readIssueListPreferences() });
-  };
   const handleSettingsClick = () => {
-    closeMobileSidebar();
+    if (isMobile) setOpenMobile(false);
     void navigate({ to: "/settings" });
   };
 
-  const handleUsageClick = () => {
-    if (isMobile) {
-      setOpenMobile(false);
-    }
-    void navigate({ to: "/usage" });
-  };
-
-  const handleBackClick = () => {
-    closeMobileSidebar();
-    void navigateToMainApp();
-  };
-
-  return (
-    <SidebarMenu className="flex-row items-center">
-      {isOnUtilityPage ? (
-        <SidebarMenuItem className="min-w-0 flex-1">
-          <SidebarMenuButton onClick={handleBackClick}>
-            <ArrowLeftIcon />
-            <span>
-              <T>Back</T>
-            </span>
-          </SidebarMenuButton>
-        </SidebarMenuItem>
-      ) : (
-        <>
-          <SidebarUtilityItem
-            icon={<SettingsIcon />}
-            label={gt`Settings`}
-            onClick={handleSettingsClick}
-          />
-          {pullRequestsSupported ? (
-            <SidebarUtilityItem
-              icon={<PullRequestGlyph.pullRequest />}
-              label={gt`Pull requests`}
-              onClick={handlePullRequestsClick}
-            />
-          ) : null}
-          {issuesSupported ? (
-            <SidebarUtilityItem
-              icon={<IssueGlyph.issue />}
-              label={gt({ context: "sidebar link to the list of issues" })`Issues`}
-              onClick={handleIssuesClick}
-            />
-          ) : null}
-          <SidebarUtilityItem
-            icon={<ChartNoAxesColumnIcon />}
-            label={gt`Usage`}
-            onClick={handleUsageClick}
-          />
-        </>
-      )}
-      <SidebarThreadUndoNotice />
-      <SidebarUpdatePill />
-    </SidebarMenu>
-  );
-});
-
-export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
   return (
     <SidebarFooter>
-      {/* Half the footer's gap: the icon buttons below already have space above their icons. */}
-      <div className="-mb-1 flex flex-col gap-2 empty:hidden">
-        <SidebarHostPressureWarning />
-        <SidebarProviderUpdatePill />
-        <SidebarUpdateArchitectureWarning />
-      </div>
-      <SidebarUtilityMenu />
+      <SidebarMenu className="flex-row items-center">
+        <SidebarMenuItem className="shrink-0">
+          <SharedTooltipTrigger
+            render={
+              <SidebarMenuButton
+                aria-label={gt`Settings`}
+                onClick={handleSettingsClick}
+                size="icon"
+              >
+                <SettingsIcon />
+              </SidebarMenuButton>
+            }
+            label={gt`Settings`}
+          />
+        </SidebarMenuItem>
+        <SidebarMenuItem className="shrink-0">
+          <SidebarQuotaHealth defaultProjectRef={defaultProjectRef} />
+        </SidebarMenuItem>
+        <SidebarThreadUndoNotice />
+      </SidebarMenu>
     </SidebarFooter>
   );
 });

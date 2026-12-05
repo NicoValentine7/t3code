@@ -33,6 +33,7 @@ import {
 } from "../files/filePath";
 import { useLiveThreadLinkLabels } from "../../state/entities";
 import {
+  canSelectMultiplePendingUserInputOptions,
   isPendingUserInputOptionSelected,
   type PendingUserInputDraftAnswer,
 } from "@t3tools/client-runtime/state/pending-user-input";
@@ -310,7 +311,9 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
                   return (
                     <View key={optionValue} className="gap-1.5">
                       <Pressable
-                        accessibilityRole={question.multiSelect ? "checkbox" : "radio"}
+                        accessibilityRole={
+                          canSelectMultiplePendingUserInputOptions(question) ? "checkbox" : "radio"
+                        }
                         accessibilityState={{ checked: selected, disabled: responseDisabled }}
                         disabled={responseDisabled}
                         className={cn(

@@ -8,8 +8,9 @@ import {
   type ScopedProjectRef,
   type T3ProjectFile,
   type ThreadId,
+  resolveProjectProviderInstanceEnabled,
 } from "@t3tools/contracts";
-import { type AnyRouter, useRouter } from "@tanstack/react-router";
+import { type AnyRouter, useMatches, useRouter } from "@tanstack/react-router";
 import {
   composerDraftHasUserContent,
   markPromotedDraftThreadByRef,
@@ -55,10 +56,9 @@ import { getLocalStorageItem, useLocalStorage } from "./useLocalStorage";
 import * as Schema from "effect/Schema";
 import { useAtomValue } from "@effect/atom-react";
 import { defaultProjectFallbackReadyAtom } from "../state/projects";
-import { useThreadRouteTarget } from "./useThreadRouteTarget";
 import { readUnloadedThreadCount } from "../state/olderSettledShelf";
 import { resolveProjectDefaultProviderModelSelection } from "../providerInstances";
-import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
+import { recommendEntryModel, resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 
 export const LAST_USED_PROJECT_STORAGE_KEY = "t3code:last-used-project:v1";
 export const lastUsedProjectKeySchema = Schema.NullOr(Schema.String);
@@ -131,6 +131,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       setLogicalProjectDraftThreadId,
       setModelSelection,
       setPrompt,
+      stickyActiveProvider,
     } = useComposerDraftStore.getState();
     // Never over text the user wrote: a draft can gain some while this awaits.
     const seedPrompt = (draftId: DraftId) => {
@@ -176,25 +177,42 @@ export function createNewThreadHandler(router: AnyRouter) {
       project,
     );
     const configuredDefaultModelSelection = projectSettings.settings.defaultModelSelection ?? null;
+    const providers = environmentServerConfigs.get(projectRef.environmentId)?.providers ?? [];
+    const now = Date.now();
+    const automaticEntrySelection =
+      configuredDefaultModelSelection === null &&
+      !hasExplicitComposerModelSelection(carrySourceComposer) &&
+      stickyActiveProvider === null
+        ? recommendEntryModel(
+            providers.filter((provider) =>
+              resolveProjectProviderInstanceEnabled(
+                targetServerSettings,
+                projectRef.projectId,
+                provider.instanceId,
+              ),
+            ),
+            now,
+          )?.selection
+        : undefined;
     const fallbackResolution = resolveNewThreadModelSelection({
       defaultSelection:
         configuredDefaultModelSelection ??
-        (carryModelSelection || useComposerDraftStore.getState().stickyActiveProvider !== null
+        (carryModelSelection || stickyActiveProvider !== null
           ? null
           : resolveProjectDefaultProviderModelSelection(
-              environmentServerConfigs.get(projectRef.environmentId)?.providers ?? [],
+              providers,
               targetServerSettings,
               projectRef.projectId,
             )),
       fallbackSelection: targetServerSettings.fallbackModelSelection ?? null,
-      providers: environmentServerConfigs.get(projectRef.environmentId)?.providers ?? [],
+      providers,
       settings: targetServerSettings,
       projectId: projectRef.projectId,
-      now: Date.now(),
+      now,
     });
     const projectDefaultModelSelection = fallbackResolution.fallback
       ? fallbackResolution.selection
-      : configuredDefaultModelSelection;
+      : (configuredDefaultModelSelection ?? automaticEntrySelection);
     const defaultRuntimeMode = projectSettings.settings.defaultRuntimeMode;
     const resolveModelSelectionOverride = (destinationDraftId: DraftId) =>
       resolveNewThreadModelSelectionOverride({
@@ -473,7 +491,8 @@ export function useHandleNewThread() {
   const defaultProjectFallbackReady = useAtomValue(
     defaultProjectFallbackReadyAtom(lastUsedProjectKey),
   );
-  const routeTarget = useThreadRouteTarget();
+  const routeParams = useMatches({ select: (matches) => matches.at(-1)?.params });
+  const routeTarget = resolveThreadRouteTarget(routeParams ?? {});
   const routeThreadRef = routeTarget?.kind === "server" ? routeTarget.threadRef : null;
   const routeDraftId = routeTarget?.kind === "draft" ? routeTarget.draftId : null;
   const activeThread = useQuietThreadShell(routeThreadRef);

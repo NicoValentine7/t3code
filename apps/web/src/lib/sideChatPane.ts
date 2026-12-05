@@ -35,8 +35,7 @@ export interface SideChatParentPanel {
 }
 
 /**
- * Where opening `threadRef` should route. A side chat shows as a tab of its parent, so this opens
- * that tab and returns the parent; any other thread returns `threadRef`.
+ * A side chat floats above its parent's chat, so reveal it and route to the parent.
  */
 export function resolveThreadOpenRoute(
   threadRef: ScopedThreadRef,
@@ -45,7 +44,7 @@ export function resolveThreadOpenRoute(
   const parentThreadId = thread?.lineage.sideChat === true ? thread.lineage.parentThreadId : null;
   if (parentThreadId === null) return threadRef;
   const parentRef = scopeThreadRef(threadRef.environmentId, parentThreadId);
-  useRightPanelStore.getState().openThread(parentRef, threadRef.threadId);
+  useRightPanelStore.getState().openFloatingSideChat(parentRef, threadRef.threadId);
   return parentRef;
 }
 
@@ -69,6 +68,7 @@ function canOpenThreadInPanel(
 export function openSideThread(input: {
   readonly threadRef: ScopedThreadRef;
   readonly panelRef: ScopedThreadRef | null;
+  readonly sideChat?: boolean | undefined;
   readonly intent: SideThreadOpenIntent;
   readonly navigate: (threadRef: ScopedThreadRef) => void;
 }): SideThreadOpenTarget {
@@ -79,7 +79,12 @@ export function openSideThread(input: {
     panelAvailable: canOpenThreadInPanel(threadRef, panelRef),
   });
   if (target === "panel" && panelRef !== null) {
-    useRightPanelStore.getState().openThread(panelRef, threadRef.threadId);
+    const panels = useRightPanelStore.getState();
+    if (input.sideChat) {
+      panels.openFloatingSideChat(panelRef, threadRef.threadId);
+    } else {
+      panels.openThread(panelRef, threadRef.threadId);
+    }
   } else {
     input.navigate(threadRef);
   }

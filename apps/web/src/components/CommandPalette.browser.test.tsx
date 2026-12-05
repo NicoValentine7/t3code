@@ -78,6 +78,16 @@ function makeProject(title: string): Project {
 }
 
 describe("CommandPalette open intents", () => {
+  it("opens Usage from the root command palette", async () => {
+    setup();
+    await using screen = await render(<CommandPalette>{null}</CommandPalette>);
+    openCommandPalette({ query: ">open usage" });
+    const result = page.getByRole("option", { name: /Open usage/i });
+    await expect.element(result).toBeVisible();
+    await result.click();
+    expect(screen.router?.state.location.pathname).toBe("/usage");
+  });
+
   it("drags a searched thread into the current composer without navigating", async () => {
     const environmentId = EnvironmentId.make("remote");
     const threadId = ThreadId.make("dragged-thread");
@@ -139,37 +149,28 @@ describe("CommandPalette open intents", () => {
     await expect.element(page.getByPlaceholder("Search...")).toHaveFocus();
   });
 
-  it("highlights the first project when New thread in... opens from the root list", async () => {
-    const environmentId = EnvironmentId.make("local");
-    const project = (id: string, title: string): Project => ({
-      id: ProjectId.make(id),
-      environmentId,
-      title,
-      workspaceRoot: `/work/${id}`,
-      repositoryIdentity: null,
-      defaultModelSelection: null,
-      createdAt: "2026-03-01T00:00:00.000Z",
-      updatedAt: "2026-03-01T00:00:00.000Z",
-      scripts: [],
-    });
-    setup({
-      projects: [project("acme", "Acme"), project("beta", "Beta"), project("gamma", "Gamma")],
-    });
+  it("keeps thread creation and settings in the root palette without project commands", async () => {
+    setup({ projects: [makeProject("Acme"), makeProject("Beta")] });
     await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
-
     openCommandPalette({});
-    await expect
-      .element(page.getByPlaceholder("Search commands, projects, and threads..."))
-      .toHaveFocus();
-    await userEvent.keyboard("{ArrowDown}");
-    await expect
-      .element(page.getByRole("option", { name: /^New thread in\.\.\./ }))
-      .toHaveAttribute("data-highlighted");
-    await userEvent.keyboard("{Enter}");
 
-    await expect.element(page.getByPlaceholder("Search...")).toHaveFocus();
-    await expect.element(page.getByRole("option").first()).toHaveAttribute("data-highlighted");
-    await expect.element(page.getByRole("option").nth(1)).not.toHaveAttribute("data-highlighted");
+    const input = page.getByPlaceholder("Search commands and threads...");
+    await expect.element(input).toHaveFocus();
+    await expect.element(page.getByRole("option", { name: /^New thread$/ })).toBeVisible();
+    await input.fill(">open settings");
+    await expect.element(page.getByRole("option", { name: "Open settings" })).toBeVisible();
+
+    for (const name of [
+      "add project",
+      "new project",
+      "share with guest",
+      "continue on another machine",
+    ]) {
+      await input.fill(`>${name}`);
+      await expect
+        .element(page.getByRole("option", { name: new RegExp(name, "i") }))
+        .not.toBeInTheDocument();
+    }
   });
 
   it("opens a search intent with its query in the focused input", async () => {
@@ -178,12 +179,12 @@ describe("CommandPalette open intents", () => {
 
     openCommandPalette({ query: "acme" });
 
-    const input = page.getByPlaceholder("Search commands, projects, and threads...");
+    const input = page.getByPlaceholder("Search commands and threads...");
     await expect.element(input).toHaveFocus();
     await expect.element(input).toHaveValue("acme");
   });
 
-  it("opens a searched project's latest listed thread, not a newer subagent, delegated task, or parked thread", async () => {
+  it("opens a thread by its title without offering the matching project as a command", async () => {
     const environmentId = EnvironmentId.make("local");
     const projectId = ProjectId.make("acme");
     const parentId = ThreadId.make("parent");
@@ -206,6 +207,7 @@ describe("CommandPalette open intents", () => {
       threads: [
         makeThreadFixture({
           id: parentId,
+          title: "Acme parent thread",
           environmentId,
           projectId,
           latestUserMessageAt: "2026-03-02T00:00:00.000Z",
@@ -246,7 +248,8 @@ describe("CommandPalette open intents", () => {
     await using screen = await render(<CommandPalette>{null}</CommandPalette>);
 
     openCommandPalette({ query: "Acme" });
-    await page.getByRole("option", { name: /Acme/ }).first().click();
+    await expect.element(page.getByRole("option", { name: /^Acme$/ })).not.toBeInTheDocument();
+    await page.getByRole("option", { name: /Acme parent thread/ }).click();
 
     await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/local/parent"));
   });
@@ -314,13 +317,9 @@ describe("CommandPalette open intents", () => {
     await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
 
     openCommandPalette({});
-    const rootInput = page.getByPlaceholder("Search commands, projects, and threads...");
+    const rootInput = page.getByPlaceholder("Search commands and threads...");
     await expect.element(rootInput).toHaveFocus();
-    await userEvent.keyboard("{ArrowDown}");
-    await expect
-      .element(page.getByRole("option", { name: /^New thread in\.\.\./ }))
-      .toHaveAttribute("data-highlighted");
-    await userEvent.keyboard("{Enter}");
+    await page.getByRole("option", { name: /^New thread$/ }).click();
 
     const submenuInput = page.getByPlaceholder("Search...");
     await expect.element(submenuInput).toHaveFocus();
@@ -364,9 +363,7 @@ describe("CommandPalette open intents", () => {
 
     await userEvent.keyboard("{Escape}");
     await expect.element(palette).toHaveAttribute("data-palette-mode", "command");
-    await expect
-      .element(page.getByPlaceholder("Search commands, projects, and threads..."))
-      .toHaveFocus();
+    await expect.element(page.getByPlaceholder("Search commands and threads...")).toHaveFocus();
 
     await act(() => {
       document.activeElement?.dispatchEvent(

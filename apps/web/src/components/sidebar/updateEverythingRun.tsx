@@ -149,17 +149,6 @@ export function retryFailedUpdateRunServers(
   }
 }
 
-export function dismissSettledUpdateRunMachines(): void {
-  setUpdateEverythingRun(
-    (run) =>
-      run &&
-      closeFinishedUpdateRun({
-        ...run,
-        machines: run.machines.filter((machine) => machine.result === null),
-      }),
-  );
-}
-
 export function waitForServerUpdateHandoff(
   environmentId: EnvironmentId,
   finished: Promise<unknown>,
@@ -183,25 +172,13 @@ export function waitForServerUpdateHandoff(
   });
 }
 
-let decideRestart: ((restart: boolean) => void) | null = null;
-
 export function waitForUpdateRestart(delayMs: number): Promise<boolean> {
   return new Promise((resolve) => {
-    const decide = (restart: boolean) => {
-      clearTimeout(timer);
-      decideRestart = null;
-      resolve(restart);
-    };
-    const timer = setTimeout(() => decide(true), delayMs);
-    decideRestart = decide;
+    setTimeout(() => resolve(true), delayMs);
     setUpdateEverythingRun(
       (run) => run && { ...run, phase: "countdown", restartAt: Date.now() + delayMs },
     );
   });
-}
-
-export function postponeUpdateRestart(): void {
-  decideRestart?.(false);
 }
 
 const SAVED_RESULT_KEY = "t3code:update-everything-result:v1";

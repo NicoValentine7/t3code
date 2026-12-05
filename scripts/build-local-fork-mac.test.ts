@@ -265,6 +265,24 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("fork desktop i
     expect(await readEvents(test)).toEqual(["readonly", "readonly"]);
   });
 
+  it("ignores a stale provider turn only when its thread is deleted and its attempt cancelled", async () => {
+    await using test = await fixture();
+    await test.createSchema("provider_turns");
+    test.sqlite(
+      test.row("provider_turns", "running", { run_attempt_id: "attempt" }) +
+        "CREATE TABLE orchestration_v2_projection_threads(thread_id TEXT, deleted_at TEXT);" +
+        "CREATE TABLE orchestration_v2_projection_run_attempts(attempt_id TEXT, thread_id TEXT, status TEXT);" +
+        "INSERT INTO orchestration_v2_projection_threads VALUES ('thread', 'yesterday');" +
+        "INSERT INTO orchestration_v2_projection_run_attempts VALUES ('attempt', 'thread', 'cancelled');",
+    );
+    expect(test.run("--check-idle")).toMatchObject({ status: 0, stdout: "idle\n" });
+    test.sqlite("UPDATE orchestration_v2_projection_threads SET deleted_at = NULL;");
+    expect(test.run("--check-idle")).toMatchObject({
+      status: 1,
+      stdout: "busy:provider_turns=1\n",
+    });
+  });
+
   it("reports active work across all tables and reads SQLite without modifying it", async () => {
     await using test = await fixture();
     await test.createSchema(
@@ -525,17 +543,21 @@ async function mockBuild(test: Awaited<ReturnType<typeof fixture>>) {
     ),
     test.command(
       "PlistBuddy",
-      'if [[ "$2" == "Print :CFBundleName" ]]; then printf "Fixture\\n"; fi',
+      'if [[ "$2" == "Print :CFBundleName" ]]; then printf "%s\\n" "${FIXTURE_BUNDLE_NAME:-T3 Zen}"; fi',
     ),
     test.command("codesign", "exit 0"),
     test.command(
       "ditto",
       [
         'if [[ "$1" == -x ]]; then',
-        '  app="$4/Fixture.app/Contents"',
-        '  mkdir -p "$app/Resources" "$app/Frameworks/Fixture Helper.app"',
+        '  app="$4/T3 Zen.app/Contents"',
+        '  mkdir -p "$app/Resources" "$app/Frameworks/T3 Zen Helper.app/Contents/MacOS"',
         '  printf "provider: github\\nowner: pingdotgg\\nrepo: t3code\\n" > "$app/Resources/app-update.yml"',
-        '  printf "%s" "${FIXTURE_BUILD_ID:-build}" > "$4/Fixture.app/version"',
+        '  printf "%s" "${FIXTURE_BUILD_ID:-build}" > "$4/T3 Zen.app/version"',
+        '  if [[ "${FIXTURE_SKIP_HELPER:-}" != true ]]; then',
+        '    touch "$app/Frameworks/T3 Zen Helper.app/Contents/MacOS/T3 Zen Helper"',
+        '    chmod +x "$app/Frameworks/T3 Zen Helper.app/Contents/MacOS/T3 Zen Helper"',
+        "  fi",
         "else",
         '  [[ "$2" == "$T3_ZEN_APPLICATIONS_DIR/.T3 Zen (Staging."*").app" ]] || exit 93',
         '  cp -R "$1" "$2"',
@@ -548,6 +570,42 @@ async function mockBuild(test: Awaited<ReturnType<typeof fixture>>) {
 describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
   "fork desktop build locks and staging",
   () => {
+    it.each([
+      ["FIXTURE_BUNDLE_NAME", "T3 Code (Beta)", "Unexpected CFBundleName"],
+      ["FIXTURE_SKIP_HELPER", "true", "Missing executable helper"],
+    ])("rejects a mismatched macOS bundle (%s) before staging", async (key, value, error) => {
+      await using test = await fixture();
+      await mockBuild(test);
+      await test.command("ps", "exit 0");
+      test.env[key] = value;
+      expect(test.run("--no-restart")).toMatchObject({
+        status: 1,
+        stderr: expect.stringContaining(error),
+      });
+      expect(await NodeFSP.readdir(test.applications)).toEqual([]);
+    });
+
+    it("stages while the legacy Beta binary runs and waits for it to quit", async () => {
+      await using test = await stageFixture(true);
+      await mockBuild(test);
+      await NodeFSP.writeFile(
+        test.processList,
+        "42 /Applications/T3 Code (Beta).app/Contents/MacOS/T3 Code (Beta)\n",
+      );
+      await recordGracefulQuit(test);
+      const build = test.run("--restart");
+      expect(build.status, build.stderr).toBe(0);
+      expect(await NodeFSP.readFile(NodePath.join(test.installed, "version"), "utf8")).toBe("old");
+      const swap = test.run("--run-staged-swap");
+      expect(swap.status, swap.stderr).toBe(0);
+      expect(await readEvents(test)).toContainEqual(
+        expect.stringContaining('tell application "/Applications/T3 Code (Beta).app" to quit'),
+      );
+      expect(await NodeFSP.readFile(NodePath.join(test.installed, "version"), "utf8")).toBe(
+        "build",
+      );
+    });
+
     it("reports live build/stage locks together with active work", async () => {
       await using test = await fixture();
       await test.createSchema("runs");

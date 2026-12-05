@@ -532,7 +532,6 @@ export interface ChatComposerProps {
   onResume: () => void;
   onInterrupt: () => void;
   onSelectActivePendingUserInputOption: (questionId: string, optionValue: string) => void;
-  onAdvanceActivePendingUserInput: () => void;
   onDismissActivePendingUserInput: (requestId: RuntimeRequestId) => void;
   onPreviousActivePendingUserInputQuestion: () => void;
   onChangeActivePendingUserInputCustomAnswer: (
@@ -636,7 +635,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     onResume,
     onInterrupt,
     onSelectActivePendingUserInputOption,
-    onAdvanceActivePendingUserInput,
     onDismissActivePendingUserInput,
     onPreviousActivePendingUserInputQuestion,
     onChangeActivePendingUserInputCustomAnswer,
@@ -2121,10 +2119,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const dictationShortcutLabel = useDictationShortcut({
     keybindings,
     speech: speechInput,
-    disabled: dictationDisabled,
+    disabled: dictationDisabled || hiddenThread,
     terminalOpen,
     modelPickerOpen: isComposerModelPickerOpen,
-    ...(backgroundThread ? { targetRef: composerFormRef } : {}),
+    ...(backgroundThread
+      ? {
+          targetRef: composerFormRef,
+          ownsFocus: () => {
+            const pane = composerFormRef.current?.closest("[data-side-chat-pane]");
+            return pane?.contains(document.activeElement) ?? false;
+          },
+        }
+      : {}),
   });
 
   const resolveActiveComposerTrigger = (): {
@@ -3930,7 +3936,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     answers={activePendingDraftAnswers}
                     questionIndex={activePendingQuestionIndex}
                     onToggleOption={onSelectActivePendingUserInputOption}
-                    onAdvance={onAdvanceActivePendingUserInput}
                     onDismiss={onDismissActivePendingUserInput}
                   />
                 ) : null}
@@ -4182,9 +4187,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         : activePendingProgress
                           ? isChoiceOnlyPendingQuestion
                             ? gt`Choose an option above`
-                            : activePendingProgress.activeQuestion?.options.length === 0
-                              ? gt`Type your answer`
-                              : gt`Type your own answer, or leave this blank to use the selected option`
+                            : gt`Type your answer`
                           : projectSelectionRequired
                             ? gt`Choose a project above to start a thread`
                             : showProviderUnavailable

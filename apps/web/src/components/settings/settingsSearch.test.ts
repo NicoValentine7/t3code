@@ -15,6 +15,7 @@ import {
   getSettingsSearchTargetScope,
   getThreadAutoSettlementSearchAvailability,
   isSettingsSearchScopeAvailable,
+  isHiddenSettingsPath,
   movedSettingsPath,
   searchSettings,
   settingsNavGroups,
@@ -123,7 +124,7 @@ describe("searchSettings", () => {
     expect(ids("Language")).toEqual(["language", "speech-language", "dictation"]);
   });
 
-  it("shows the Secrets page in nav and search only when an environment enables secret providers", () => {
+  it("keeps Secrets available by search when an environment enables secret providers", () => {
     const availability = {
       hasCloudPublicConfig: false,
       hasEnvironment: true,
@@ -133,7 +134,7 @@ describe("searchSettings", () => {
       hasThreadAutoSettlement: false,
     };
     for (const enabled of [false, true]) {
-      const navPaths = settingsNavGroups(enabled).flatMap((group) => group.paths);
+      const navPaths = settingsNavGroups().flatMap((group) => group.paths);
       const searchPaths = searchSettings(
         "1password",
         filterAvailableSettingsSearchItems({
@@ -141,7 +142,7 @@ describe("searchSettings", () => {
           hasSecretProvidersEnvironment: enabled,
         }),
       ).map((item) => item.to);
-      expect(navPaths.includes("/settings/secrets")).toBe(enabled);
+      expect(navPaths).not.toContain("/settings/secrets");
       expect(searchPaths.includes("/settings/secrets")).toBe(enabled);
     }
   });
@@ -232,29 +233,42 @@ describe("searchSettings", () => {
     expect(available.map((item) => item.id).filter((id) => gatedIds.has(id))).toEqual([]);
   });
 
-  it("finds linked environments on a remote host without local maintenance access", () => {
-    const availability = {
-      hasCloudPublicConfig: false,
+  it("keeps sharing, linked environments, devices, integrations and Labs out of settings search", () => {
+    const available = filterAvailableSettingsSearchItems({
+      hasCloudPublicConfig: true,
       hasEnvironment: true,
       hasProviderSettingsEnvironment: true,
-      canManageLocalBackend: false,
-      localEnvironmentDisabled: true,
-      isWslSettingsRowVisible: false,
-      hasThreadAutoSettlement: false,
-    };
-    const results = (hasPeerLinkHost: boolean) =>
-      searchSettings(
-        "linked environments",
-        filterAvailableSettingsSearchItems({ ...availability, hasPeerLinkHost }),
-      );
-    expect(results(false).map((item) => item.id)).not.toContain("linked-environments");
-    expect(results(true)).toContainEqual(
-      expect.objectContaining({
-        id: "linked-environments",
-        to: "/settings/connections",
-        targetId: "linked-environments",
-      }),
-    );
+      canManageLocalBackend: true,
+      isWslSettingsRowVisible: true,
+      hasThreadAutoSettlement: true,
+      hasPeerLinkHost: true,
+      managedTunnelActive: true,
+    });
+    const navPaths = settingsNavGroups().flatMap((group) => group.paths);
+    const visiblePaths = new Set<string>([...navPaths, ...available.map((item) => item.to)]);
+    for (const path of [
+      "/settings/connections",
+      "/settings/access",
+      "/settings/devices",
+      "/settings/browser",
+      "/settings/integrations",
+      "/settings/labs",
+      "/settings/beta",
+    ]) {
+      expect(isHiddenSettingsPath(path)).toBe(true);
+      expect(isHiddenSettingsPath(`${path}/`)).toBe(true);
+      expect(visiblePaths.has(path)).toBe(false);
+    }
+    expect(available.map((item) => item.id)).not.toContain("issue-trackers");
+    expect(navPaths).toEqual([
+      "/settings/general",
+      "/settings/appearance",
+      "/settings/chat",
+      "/settings/providers",
+      "/settings/keybindings",
+      "/settings/archived",
+      "/settings/diagnostics",
+    ]);
   });
 
   it("finds the Welcome page only where a primary computer can open it", () => {

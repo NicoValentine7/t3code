@@ -1678,6 +1678,152 @@ describe("OrchestratorMcpService provider resolution", () => {
   } as unknown as OrchestrationV2ThreadProjection;
 
   it.effect.each([
+    {
+      name: "conserving Codex",
+      used: 85,
+      alternate: 20,
+      enabled: true,
+      model: "gpt-6.2-sol",
+      effort: "high",
+    },
+    {
+      name: "exhausted Codex with healthy Claude",
+      used: 98,
+      alternate: 20,
+      enabled: true,
+      model: "claude-sonnet-5-5",
+      effort: undefined,
+    },
+    {
+      name: "exhausted Codex with conserving Claude",
+      used: 98,
+      alternate: 91,
+      enabled: true,
+      model: "claude-sonnet-5-5",
+      effort: undefined,
+    },
+    {
+      name: "all quotas exhausted",
+      used: 98,
+      alternate: 98,
+      enabled: true,
+      model: "gpt-6.2-astra",
+      effort: "xhigh",
+    },
+    {
+      name: "Claude disabled for the project",
+      used: 98,
+      alternate: 20,
+      enabled: false,
+      model: "gpt-6.2-astra",
+      effort: "xhigh",
+    },
+  ])("dispatches the quota-routed selection for $name", (scenario) =>
+    Effect.gen(function* () {
+      const commands: Array<unknown> = [];
+      const claudeId = ProviderInstanceId.make("claude");
+      const withQuota = (snapshot: ServerProvider, usedPercent: number): ServerProvider => ({
+        ...snapshot,
+        usageLimits: {
+          checkedAt: snapshot.checkedAt,
+          windows: [{ id: "primary", kind: "weekly", label: "Weekly", usedPercent }],
+        },
+      });
+      const codex = providerSnapshot({
+        instanceId: codexInstanceId,
+        driver: ProviderDriverKind.make("codex"),
+        model: "gpt-6.2-astra",
+      });
+      const sol = providerSnapshot({
+        instanceId: codexInstanceId,
+        driver: ProviderDriverKind.make("codex"),
+        model: "gpt-6.2-sol",
+      });
+      const claude = providerSnapshot({
+        instanceId: claudeId,
+        driver: ProviderDriverKind.make("claudeAgent"),
+        model: "claude-sonnet-5-5",
+      });
+      const task = {
+        id: taskId,
+        threadId: parentThreadId,
+        runId: parentRunId,
+        parentNodeId,
+        origin: "app_owned",
+        providerInstanceId: codexInstanceId,
+        driver: "codex",
+        childThreadId,
+        title: null,
+        model: scenario.model,
+        status: "running",
+        result: null,
+        startedAt: null,
+        completedAt: null,
+      };
+      const layers = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          hasReceipt: () => Effect.succeed(false),
+          getThreadRecords: (threadId) =>
+            Effect.succeed(
+              threadId === parentThreadId
+                ? parentProjection(commands.length ? [task] : [])
+                : childProjection,
+            ),
+          isProviderInstanceEnabledForProject: ({ instanceId }) =>
+            Effect.succeed(instanceId !== claudeId || scenario.enabled),
+          dispatch: (command) =>
+            Effect.sync(() => {
+              commands.push(command);
+              return {
+                sequence: 1,
+                storedEvents: [
+                  {
+                    sequence: 1,
+                    commandId: null,
+                    event: { type: "subagent.updated", payload: task },
+                  },
+                ],
+              } as never;
+            }),
+        }),
+        providerRegistryLayer([
+          withQuota({ ...codex, models: [...codex.models, ...sol.models] }, scenario.used),
+          withQuota(claude, scenario.alternate),
+        ]),
+        adapterRegistryLayer([codexInstanceId, claudeId]),
+        Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        ServerSettings.layerTest(),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        yield* service.delegateTask(scope, {
+          task: "Update the module.",
+          mode: "async",
+          clientRequestId: "quota-test",
+          target: {
+            providerInstanceId: codexInstanceId,
+            model: "gpt-6.2-astra",
+            options: [{ id: "reasoningEffort", value: "xhigh" }],
+          },
+        });
+        assert.equal(commands.length, 1);
+        assert.deepEqual((commands[0] as { modelSelection: unknown }).modelSelection, {
+          instanceId: scenario.model === "claude-sonnet-5-5" ? claudeId : codexInstanceId,
+          model: scenario.model,
+          ...(scenario.effort === undefined
+            ? {}
+            : { options: [{ id: "reasoningEffort", value: scenario.effort }] }),
+        });
+      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layers))));
+    }),
+  );
+
+  it.effect.each([
     "parent completion",
     "nested child completion",
     "child run completion",

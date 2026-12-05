@@ -539,6 +539,8 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
 
       assert.isNull(preview.publish);
       assert.isNull(previewChannel.publish);
+      assert.equal(preview.productName, "T3 Zen");
+      assert.equal(release.productName, "T3 Zen");
       assert.deepStrictEqual(release.publish, [
         {
           provider: "github",

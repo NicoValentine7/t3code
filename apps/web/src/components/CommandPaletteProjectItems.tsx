@@ -1,11 +1,9 @@
 import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 
-import { m, type MessageResolver } from "../i18n/messages";
 import type { SidebarProjectSnapshot } from "../sidebarProjectGrouping";
 import type { Project } from "../types";
 import {
-  buildCommandPaletteProjectMetadata,
   buildProjectActionItems,
   type CommandPaletteItemPin,
   type CommandPaletteProject,
@@ -31,47 +29,6 @@ interface ProjectItemsInput {
 
 function projectFaviconIcon(project: Project) {
   return <ProjectFavicon project={project} className={ITEM_ICON_CLASS} />;
-}
-
-/** Projects as root search results; a grouped project matches on every member. */
-export function buildProjectSearchItems(input: ProjectItemsInput, resolve: MessageResolver = m) {
-  const membersOf = (project: CommandPaletteProject) =>
-    input.projectGroupByTargetKey.get(`${project.environmentId}:${project.id}`)?.memberProjects ?? [
-      project,
-    ];
-  return buildProjectActionItems({
-    projects: input.projects,
-    valuePrefix: "project",
-    searchTerms: (project) =>
-      buildCommandPaletteProjectMetadata(
-        {
-          projects: membersOf(project),
-          locationByEnvironmentId: input.locationByEnvironmentId,
-        },
-        resolve,
-      ).searchTerms,
-    renderDescription: (project) => {
-      const members = membersOf(project);
-      const metadata = buildCommandPaletteProjectMetadata(
-        {
-          projects: members,
-          locationByEnvironmentId: input.locationByEnvironmentId,
-        },
-        resolve,
-      );
-      return members.length > 1 ? (
-        <span className="truncate">{metadata.environmentLabels.join(" · ")}</span>
-      ) : (
-        <ProjectLocationDescription
-          location={input.locationByEnvironmentId.get(project.environmentId)}
-          workspaceRoot={project.workspaceRoot}
-        />
-      );
-    },
-    icon: projectFaviconIcon,
-    runProject: input.runProject,
-    ...(input.pin ? { pin: input.pin } : {}),
-  });
 }
 
 /** Projects as targets of the "New thread in..." submenu. */

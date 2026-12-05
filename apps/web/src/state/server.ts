@@ -2,6 +2,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   type EnvironmentId,
   type EnvironmentTheme,
+  type ResolvedKeybindingsConfig,
   type ServerConfig,
   type ServerConfigStreamEvent,
   type ServerLifecycleLegacyThreadMigrationPayload,
@@ -21,6 +22,7 @@ import { mergeWithDefaultKeybindings } from "@t3tools/shared/keybindings";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
+import { isWebKeybindingAvailable } from "../keybindings";
 import { isConnectedWithConfig } from "../components/settings/scopedSettings";
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -171,7 +173,12 @@ export const primaryServerKeybindingsAtom = createShortcutKeybindingsAtom({
   primaryEnvironmentIdAtom,
   primaryConfigAtom: primaryServerConfigAtom,
   environmentsAtom: environmentConnectionsAtom,
-}).pipe(Atom.withLabel("web-primary-server-keybindings"));
+}).pipe(
+  Atom.map((bindings): ResolvedKeybindingsConfig =>
+    bindings.filter(({ command }) => isWebKeybindingAvailable(command)),
+  ),
+  Atom.withLabel("web-primary-server-keybindings"),
+);
 
 const EMPTY_ENVIRONMENT_THEMES: ReadonlyArray<EnvironmentTheme> = [];
 

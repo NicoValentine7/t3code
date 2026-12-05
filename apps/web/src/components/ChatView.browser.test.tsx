@@ -1,3 +1,4 @@
+import { openCommandPalette } from "~/commandPaletteBus";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
@@ -11,7 +12,6 @@ import {
   RunId,
   ThreadId,
   WS_METHODS,
-  type IssueDetail,
   type IssueRef,
   type OrchestrationV2ProviderThread,
   type ProviderUploadFeedbackInput,
@@ -40,6 +40,7 @@ import { usePromptStashStore } from "~/promptStashStore";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { chooseAudioDestination } from "~/speech/voiceConsent";
 import { environmentThreadDetails } from "~/state/threads";
 import {
   ENVIRONMENT_ID,
@@ -137,12 +138,120 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   trackRpcRequestSent: () => {},
 }));
 
-it("opens a linked Linear issue from an inactive thread's sidebar badge", async () => {
+const voice = vi.hoisted(() => ({ transcript: null as string | null }));
+vi.mock(import("~/speech/appleSpeech"), async (original) => ({
+  ...(await original()),
+  useAppleSpeechLocales: () => (voice.transcript === null ? [] : ["en-US"]),
+}));
+vi.mock(import("~/speech/browserVoiceInput"), async (original) => ({
+  ...(await original()),
+  createAppleSpeechVoiceInputPlatform: () => ({
+    recorder: {
+      uri: "blob:dictation-test",
+      prepareToRecordAsync: async () => {},
+      record() {},
+      stop: async () => {},
+    },
+    transcriber: {
+      prepare: async () => ({
+        locale: "en-US",
+        transcribe: async () => voice.transcript ?? "",
+      }),
+    },
+    cancelRecording() {},
+    deleteRecording() {},
+  }),
+}));
+
+it("dictates from a question option and submits the transcript with both checked answers", async () => {
+  await page.viewport(1280, 800);
   const style = document.createElement("style");
   style.textContent = stylesheet;
   document.head.append(style);
   using _style = { [Symbol.dispose]: () => style.remove() };
-  const first = threadWithHistory("issue-first", 1);
+  const asking = threadWithQuestion("thread-dictation-question", "How should this ship?");
+  using _environment = installFakeEnvironment(
+    [
+      {
+        ...asking,
+        items: asking.items.map((item) =>
+          item.type !== "user_input_request"
+            ? item
+            : {
+                ...item,
+                questions: item.questions.map((question) => ({
+                  ...question,
+                  allowCustomAnswer: true,
+                  multiSelect: false,
+                  options: [
+                    {
+                      label: "Incremental",
+                      value: "incremental",
+                      description: "Roll out in stages",
+                    },
+                    { label: "Parallel", value: "parallel", description: "Run independent stages" },
+                  ],
+                })),
+              },
+        ),
+      },
+    ],
+    { acceptCommands: true },
+  );
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  voice.transcript = "Keep the production gate";
+  chooseAudioDestination({ kind: "device" });
+  using _resetVoice = {
+    [Symbol.dispose]: () => {
+      voice.transcript = null;
+      chooseAudioDestination(null);
+    },
+  };
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    voiceShortcutMode: "toggle",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${asking.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const editor = page.getByTestId("composer-editor");
+  const first = page.getByRole("button", { name: /Incremental/ });
+  const second = page.getByRole("button", { name: /Parallel/ });
+  const mic = page.getByRole("button", { name: "Start voice input" });
+  await userEvent.hover(mic);
+  await expect.element(page.getByText("⇧⌘D", { exact: true })).toBeVisible();
+  await userEvent.click(first);
+  await expect.element(first).toHaveAttribute("aria-pressed", "true");
+  expect(document.activeElement).toBe(first.element());
+
+  const chord = () => userEvent.keyboard("{Meta>}{Shift>}d{/Shift}{/Meta}");
+  await chord();
+  await expect.element(page.getByRole("button", { name: "Finish voice input" })).toBeEnabled();
+  await chord();
+  await expect.element(editor).toHaveTextContent("Keep the production gate");
+  await expect.element(first).toHaveAttribute("aria-pressed", "true");
+  await userEvent.click(second);
+  await expect.element(second).toHaveAttribute("aria-pressed", "true");
+  await expect.element(editor).toHaveTextContent("Keep the production gate");
+  expect(
+    dispatchedCommands().filter((command) => command.type === "runtime-request.respond"),
+  ).toEqual([]);
+
+  await userEvent.click(page.getByRole("button", { name: /^Submit(?: answer)?$/ }));
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "runtime-request.respond",
+        answers: { choice: "incremental\nparallel\nKeep the production gate" },
+      }),
+    ),
+  );
+});
+
+it("leaves linked Linear issues out of the sidebar thread row", async () => {
   const linked = threadWithHistory("issue-linked", 1);
   const issueRef = {
     projectId: PROJECT_ID,
@@ -159,187 +268,23 @@ it("opens a linked Linear issue from an inactive thread's sidebar badge", async 
     displayKey: "#123",
     title: "Add keyboard support",
   };
-  const completed = {
-    ...issue,
-    key: "WEB-124",
-    displayKey: "WEB-124",
-    url: "https://linear.app/example/issue/WEB-124/keep-tabs-visible",
-    title: "Keep tabs visible",
-  };
-  const grouped = threadWithHistory("issue-grouped", 1);
-  using _environment = installFakeEnvironment([
-    first,
-    {
-      ...linked,
-      issues: [issue],
-      pullRequests: [
-        {
-          host: "github.com",
-          repository: "pingdotgg/t3code",
-          number: 124,
-          url: "https://github.com/pingdotgg/t3code/pull/124",
-          source: "manual",
-          linkedAt: "2026-01-01T00:00:00.000Z",
-          snapshot: null,
-          stack: null,
-        },
-      ],
-    },
-    { ...grouped, issues: [completed, issue] },
-  ]);
-  const liveTitle = "Add keyboard shortcuts to the sidebar";
-  using _detail = answerRpc(WS_METHODS.issuesDetail, (input: IssueRef) => {
-    const isCompleted = input.key === completed.key;
-    expect(input).toEqual({ ...issueRef, key: isCompleted ? completed.key : issue.key });
-    return Effect.succeed({
-      ...(isCompleted ? completed : issue),
-      title: isCompleted ? completed.title : liveTitle,
-      author: { login: "sam", name: null, avatarUrl: null },
-      state: isCompleted
-        ? { category: "closed", closeReason: "completed", name: "Done" }
-        : { category: "open", name: "Open" },
-      createdAt: issue.linkedAt,
-      updatedAt: issue.linkedAt,
-      closedAt: null,
-      assignees: isCompleted
-        ? []
-        : ["Alex Chen", "Jules Park", "Maya Ito", "Kit Ross"].map((name) => ({
-            login: name.split(" ")[0]!.toLowerCase(),
-            name,
-            avatarUrl: null,
-          })),
-      labels: [],
-      commentCount: 3,
-      projectTitle: "render",
-      writable: false,
-      capabilities: {
-        create: false,
-        edit: false,
-        comment: false,
-        labels: false,
-        assignees: false,
-        reactions: false,
-        templates: false,
-        linkedPullRequests: !isCompleted,
-        events: false,
-        search: false,
-      },
-      viewerPermissions: {
-        setState: false,
-        comment: false,
-        edit: false,
-        labels: false,
-        assignees: false,
-      },
-      states: [],
-      viewer: null,
-      body: isCompleted
-        ? ""
-        : Array.from({ length: 40 }, (_, index) => `Reproduction step ${index + 1}`).join("\n\n"),
-      comments: [],
-      commentsCursor: null,
-      events: [],
-      linkedPullRequests: isCompleted
-        ? []
-        : [
-            {
-              repository: "pingdotgg/t3code",
-              number: 124,
-              url: "https://github.com/pingdotgg/t3code/pull/124",
-              title: "Fix keyboard shortcuts",
-              state: "open",
-              isDraft: false,
-              closesIssue: false,
-            },
-          ],
-    } satisfies IssueDetail);
-  });
+  using _environment = installFakeEnvironment([{ ...linked, issues: [issue] }]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   await page.viewport(1400, 900);
   const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${first.id}`] }),
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${linked.id}`] }),
   );
   await router.load();
   await using _app = await render(<AppRoot router={router} />, {
     // AppRoot brings its own router.
     router: false,
   });
-  const badge = page.getByRole("button", {
-    name: `Issue ${issue.displayKey}: ${issue.title}, Open`,
-  });
-  await expect.element(badge).toBeVisible();
-  expect(badge.element().querySelector("span")).toHaveClass(/text-emerald-600/);
-  expect(badge.element()).toHaveTextContent("123");
-  expect(badge.element()).not.toHaveTextContent("#");
-  const prBadge = page.getByRole("link", { name: "PR #124, status pending" });
-  await expect.element(prBadge).toHaveTextContent("124");
-  for (const control of [badge, prBadge]) {
-    expect(control.element().querySelector("span")).toHaveClass(
-      "contents",
-      "text-xs",
-      "tabular-nums",
-    );
-  }
-  const groupedBadge = page.getByRole("button", { name: "2 linked issues" });
-  // A bare count would read as the issue number of a single linked issue.
-  await expect.element(groupedBadge).toHaveTextContent("+2");
-  await vi.waitFor(() =>
-    expect(groupedBadge.element().querySelector("span")).toHaveClass(/text-emerald-600/),
-  );
-  await userEvent.hover(badge);
-  const issueName = `Issue ${issue.displayKey}: ${liveTitle}`;
-  const previewLink = page.getByRole("link", { name: issueName });
-  await userEvent.hover(previewLink.getByText("sam", { exact: true }));
-  await expect.element(previewLink).toBeVisible();
-  const contextMenu = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
-  await act(() => previewLink.element().dispatchEvent(contextMenu));
-  expect(contextMenu.defaultPrevented).toBe(false);
-  await userEvent.click(badge);
-  const issueRow = page
-    .getByRole("region", { name: "Linked issues" })
-    .getByRole("link", { name: issueName });
-  await expect.element(issueRow.getByRole("img", { name: "Open" })).toBeVisible();
-  await expect
-    .element(
-      issueRow.getByRole("img", {
-        name: "Assignees: Alex Chen, Jules Park, Maya Ito, and Kit Ross",
-      }),
-    )
-    .toBeVisible();
-  await issueRow.getByRole("img", { name: /^Assignees:/ }).hover();
-  await expect
-    .element(page.getByText("Assignees: Alex Chen, Jules Park, Maya Ito, and Kit Ross"))
-    .toBeVisible();
-  await expect.element(issueRow.getByRole("img", { name: "3 comments" })).toBeVisible();
-  await expect.element(issueRow.getByRole("img", { name: "Linear" })).toBeVisible();
-  await expect.element(issueRow.getByText(issue.scope, { exact: true })).toBeVisible();
-  await userEvent.click(issueRow);
-  expect(router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${linked.id}`);
-  await expect.element(page.getByRole("heading", { name: liveTitle })).toBeVisible();
-  const linkedPr = page.getByRole("button", { name: /Fix keyboard shortcuts/ });
-  const issueScroller = () =>
-    linkedPr.element().closest<HTMLElement>("[data-pull-request-summary-scroll]")!;
-  const prRow = await linkedPr.findElement();
-  await expect.element(page.getByText("Reproduction step 40", { exact: true })).toBeVisible();
-  prRow.scrollIntoView({ block: "center" });
-  const issueScrollTop = issueScroller().scrollTop;
-  expect(issueScrollTop).toBeGreaterThan(0);
-  await userEvent.click(linkedPr);
-  await expect.element(linkedPr).not.toBeInTheDocument();
-  await userEvent.click(page.getByRole("button", { name: issue.key, exact: true }));
-  await vi.waitFor(() => expect(issueScroller().scrollTop).toBe(issueScrollTop));
-  await act(() => useRightPanelStore.getState().close(scopeThreadRef(ENVIRONMENT_ID, linked.id)));
-  await expect
-    .element(
-      page.getByRole("region", { name: "Thread details" }).getByRole("link", {
-        name: issueName,
-        exact: true,
-      }),
-    )
-    .toBeVisible();
+  const threadRow = page.getByTestId("sidebar-row-card");
+  await expect.element(threadRow).toBeVisible();
+  await expect.element(threadRow.getByRole("button", { name: /^Issue / })).not.toBeInTheDocument();
 });
 
 it("a machine chip stashed in one thread restores with its machine in another", async () => {
@@ -1058,13 +1003,55 @@ it("a shortcut conditioned on rightPanelOpen sees the thread's open right panel"
   });
   const composer = page.getByTestId("composer-editor");
   const toggle = page.getByRole("button", { name: "Toggle right panel", exact: true });
-  await expect.element(toggle).toHaveAttribute("aria-pressed", "false");
-  await toggle.click();
+  await expect.element(composer).toBeVisible();
+  await expect.element(toggle).not.toBeInTheDocument();
+  await composer.click();
+  await userEvent.keyboard("{Meta>}{Alt>}b{/Alt}{/Meta}");
   await page.getByRole("button", { name: /^Files/ }).click();
   await composer.click();
   await userEvent.keyboard("{Meta>}t{/Meta}");
   await expect.element(page.getByRole("menuitem", { name: /Files/ })).toBeVisible();
-  await expect.element(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect.element(toggle).not.toBeInTheDocument();
+});
+
+it("opens the current thread file explorer and diff from the command palette", async () => {
+  const style = document.createElement("style");
+  style.textContent = stylesheet;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
+  await page.viewport(1280, 800);
+  const thread = threadWithHistory("thread-palette-panels", 1);
+  using _environment = installFakeEnvironment([thread]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+
+  await expect
+    .element(page.getByText("Answer 0 for thread-palette-panels.", { exact: false }))
+    .toBeVisible();
+  for (const [title, panel] of [
+    ["Open files", "files"],
+    ["Open diff", "diff"],
+  ] as const) {
+    await act(() => openCommandPalette({ query: `>${title}` }));
+    await expect
+      .element(page.getByRole("option", { name: new RegExp(`^${title}`, "i") }))
+      .toBeVisible();
+    await page.getByRole("option", { name: new RegExp(`^${title}`, "i") }).click();
+    await vi.waitFor(() =>
+      expect(
+        selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef)
+          .activeSurfaceId,
+      ).toBe(panel),
+    );
+  }
 });
 
 it("Cmd+W closes the selected right-panel tabs together", async () => {
@@ -1102,7 +1089,103 @@ it("Cmd+W closes the selected right-panel tabs together", async () => {
   await expect.element(tab("Diff")).not.toBeInTheDocument();
 });
 
-it("moves the side chat to the main view and removes only its panel tab", async () => {
+it("opens side chats from the palette and shortcut without changing the main chat width", async () => {
+  const style = document.createElement("style");
+  style.textContent = stylesheet;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
+  await page.viewport(1400, 900);
+  const thread = threadWithHistory("pip-entry-points", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  const mainColumn = document.querySelector("[data-chat-column]")!;
+  const width = mainColumn.getBoundingClientRect().width;
+  expect(width).toBeGreaterThan(400);
+  expect(document.querySelector("[data-thread-details-card]")).toBeNull();
+
+  await act(() => openCommandPalette({ query: ">open side chat" }));
+  await page.getByRole("option", { name: /^Open side chat/i }).click();
+  const pip = page.getByRole("region", { name: "Side chat", exact: true });
+  await expect.element(pip).toBeVisible();
+  const bounds = () => pip.element().getBoundingClientRect();
+  expect(bounds().width).toBeCloseTo(400);
+  expect(bounds().height).toBeCloseTo(520);
+  expect(mainColumn.getBoundingClientRect().width).toBe(width);
+  expect(getComputedStyle(pip.element()).position).toBe("fixed");
+
+  const x = bounds().left + 24;
+  const y = bounds().top + 18;
+  const mouse = cdp();
+  await mouse.send("Input.dispatchMouseEvent", {
+    type: "mousePressed",
+    button: "left",
+    buttons: 1,
+    x,
+    y,
+    clickCount: 1,
+  });
+  await mouse.send("Input.dispatchMouseEvent", {
+    type: "mouseMoved",
+    button: "left",
+    buttons: 1,
+    x: x - 150,
+    y: y - 100,
+  });
+  await mouse.send("Input.dispatchMouseEvent", {
+    type: "mouseReleased",
+    button: "left",
+    x: x - 150,
+    y: y - 100,
+    clickCount: 1,
+  });
+  await vi.waitFor(() => expect(bounds().left).toBeCloseTo(x - 24 - 150));
+
+  await page.getByRole("button", { name: "Minimize side chat" }).click();
+  await expect.element(pip).not.toBeInTheDocument();
+  await page.getByRole("button", { name: "Side chat", exact: true }).click();
+  await expect.element(pip).toBeVisible();
+  expect(bounds().left).toBeCloseTo(x - 24 - 150);
+  expect(mainColumn.getBoundingClientRect().width).toBe(width);
+
+  await page.viewport(375, 520);
+  await vi.waitFor(() => {
+    const rect = bounds();
+    expect(rect.left).toBeGreaterThanOrEqual(0);
+    expect(rect.right).toBeLessThanOrEqual(window.innerWidth);
+    expect(rect.top).toBeGreaterThanOrEqual(0);
+    expect(rect.bottom).toBeLessThanOrEqual(window.innerHeight);
+  });
+  await page.getByRole("button", { name: "Close side chat" }).click();
+  await expect.element(pip).not.toBeInTheDocument();
+
+  const mod = /Mac/.test(navigator.platform) ? "Meta" : "Control";
+  await userEvent.keyboard(`{${mod}>}{Alt>}{Shift>}s{/Shift}{/Alt}{/${mod}}`);
+  await expect.element(pip).toBeVisible();
+});
+
+it("keeps the empty chat screen free of the details card", async () => {
+  using _environment = installFakeEnvironment([]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(createMemoryHistory({ initialEntries: ["/"] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  expect(document.querySelector("[data-thread-details-card]")).toBeNull();
+  expect(document.querySelector("[data-thread-details-panel]")).toBeNull();
+});
+
+it("moves the side chat to the main view and closes only its floating window", async () => {
   const style = document.createElement("style");
   style.textContent = stylesheet;
   document.head.append(style);
@@ -1123,17 +1206,15 @@ it("moves the side chat to the main view and removes only its panel tab", async 
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   const parentRef = scopeThreadRef(ENVIRONMENT_ID, parent.id);
-  useRightPanelStore.getState().openThread(parentRef, sibling.id);
-  useRightPanelStore.getState().openThread(parentRef, sideChat.id);
+  useRightPanelStore.getState().openFloatingSideChat(parentRef, sibling.id);
+  useRightPanelStore.getState().openFloatingSideChat(parentRef, sideChat.id);
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${parent.id}`] }),
   );
   await router.load();
   await using screen = await render(<AppRoot router={router} />, { router: false });
 
-  const sideTab = screen.getByRole("button", { name: sideChat.title, exact: true });
-  await userEvent.click(sideTab, { button: "right" });
-  await userEvent.click(page.getByRole("menuitem", { name: "Move to main chats" }));
+  await userEvent.click(page.getByRole("button", { name: "Move to main chats" }));
   await vi.waitFor(() =>
     expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${sideChat.id}`),
   );
@@ -1148,10 +1229,12 @@ it("moves the side chat to the main view and removes only its panel tab", async 
     }),
   );
   const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, parentRef);
-  expect(panel.surfaces.map((surface) => surface.id)).toEqual([`thread:${sibling.id}`]);
+  expect(panel.floatingSideChats?.surfaces.map((surface) => surface.id)).toEqual([
+    `thread:${sibling.id}`,
+  ]);
 });
 
-it("selecting a side-chat tab focuses that side chat's composer", async () => {
+it("selecting a side-chat pill focuses that side chat's composer", async () => {
   const parent = threadWithHistory("focus-parent", 1);
   // The shell loaded by the file's first test stays; a family read serves side chats added later.
   const sideChat = (name: string) => ({
@@ -1168,8 +1251,8 @@ it("selecting a side-chat tab focuses that side chat's composer", async () => {
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   const parentRef = scopeThreadRef(ENVIRONMENT_ID, parent.id);
-  useRightPanelStore.getState().openThread(parentRef, otherSide.id);
-  useRightPanelStore.getState().openThread(parentRef, side.id);
+  useRightPanelStore.getState().openFloatingSideChat(parentRef, otherSide.id);
+  useRightPanelStore.getState().openFloatingSideChat(parentRef, side.id);
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${parent.id}`] }),
   );
@@ -1180,13 +1263,14 @@ it("selecting a side-chat tab focuses that side chat's composer", async () => {
   });
   using _focus = { [Symbol.dispose]: startWorkspaceFocus(router) };
   const mainEditor = screen.getByRole("textbox", { name: `Message ${parent.title}`, exact: true });
-  const sideEditor = screen.getByRole("textbox", { name: `Message ${side.title}`, exact: true });
+  const sideEditor = page.getByRole("textbox", { name: `Message ${side.title}`, exact: true });
   await expect.element(sideEditor).toBeVisible();
+  await page.getByRole("button", { name: "Minimize side chat" }).click();
   await userEvent.click(mainEditor);
   await userEvent.keyboard("main draft");
 
-  await userEvent.click(screen.getByRole("button", { name: otherSide.title, exact: true }));
-  const otherEditor = screen.getByRole("textbox", {
+  await userEvent.click(page.getByRole("button", { name: otherSide.title, exact: true }));
+  const otherEditor = page.getByRole("textbox", {
     name: `Message ${otherSide.title}`,
     exact: true,
   });
@@ -1194,7 +1278,7 @@ it("selecting a side-chat tab focuses that side chat's composer", async () => {
   await userEvent.keyboard("other draft");
   await expect.element(otherEditor).toHaveTextContent("other draft");
 
-  await userEvent.click(screen.getByRole("button", { name: side.title, exact: true }));
+  await userEvent.click(page.getByRole("button", { name: side.title, exact: true }));
   await expect.element(sideEditor).toHaveFocus();
   await expect.element(mainEditor).toHaveTextContent("main draft");
 });
@@ -1345,15 +1429,18 @@ it("/side sends the draft's attachments and context, and keeps them when it does
     await userEvent.keyboard("{Enter}");
     await expect.element(image).not.toBeInTheDocument();
   };
-  // The tab opens once the start finished; until then `/side` refuses another side chat.
-  const sideChatTabs = page.getByRole("button", { name: "Side chat", exact: true });
+  // A pending fork refuses another `/side` until it has finished.
+  const sideChatTabs = page.getByRole("region", { name: "Side chat", exact: true });
   const sentMessage = async (fields: Record<string, unknown>, openTabs: number) => {
     await vi.waitFor(() =>
       expect(dispatchedCommands()).toContainEqual(
         expect.objectContaining({ type: "message.dispatch", ...fields }),
       ),
     );
-    await expect.element(sideChatTabs).toHaveLength(openTabs);
+    await expect.element(sideChatTabs).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Side chat", exact: true }))
+      .toHaveLength(openTabs - 1);
   };
 
   await sendImageToSideChat();
@@ -1443,7 +1530,7 @@ it("opening Settings without a page event closes the composer model picker and p
   await expect.element(permissions).not.toBeInTheDocument();
 });
 
-it("a new thread on a branch with changes opens them from thread details", async () => {
+it("a draft can open its branch diff from the palette without a thread details card", async () => {
   const style = document.createElement("style");
   style.textContent = stylesheet;
   document.head.append(style);
@@ -1487,11 +1574,11 @@ it("a new thread on a branch with changes opens them from thread details", async
     // AppRoot brings its own router.
     router: false,
   });
-  const changesRow = page.getByRole("button", { name: /^Changes\s*vs main\s*\+150/ });
-  // The row already shows the branch's totals, so it has to open them.
-  await expect.element(changesRow).toBeEnabled();
-
-  await changesRow.click();
+  expect(page.getByRole("button", { name: /^Changes\s*vs main\s*\+150/ }).query()).toBeNull();
+  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+  expect(document.querySelector("[data-thread-details-card]")).toBeNull();
+  await act(() => openCommandPalette({ query: ">open diff" }));
+  await page.getByRole("option", { name: /^Open diff/i }).click();
   // The panel reads the draft's checkout; without one it asks for a thread instead.
   await expect.element(page.getByText("Loading changes...")).toBeVisible();
 });

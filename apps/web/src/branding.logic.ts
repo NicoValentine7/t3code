@@ -1,14 +1,8 @@
 const NIGHTLY_SERVER_VERSION_PATTERN = /^[^-+]+-(?:nightly|preview)\.\d{8}\.\d+$/;
 
-export function formatAppDisplayName(input: {
-  readonly baseName: string;
-  readonly stageLabel: string;
-}): string {
-  if (input.stageLabel.trim().toLowerCase() === "latest") {
-    return input.baseName;
-  }
-
-  return `${input.baseName} (${input.stageLabel})`;
+export function resolveZenDisplayName(development: boolean): string {
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- fixed desktop product names for the window title
+  return development ? "T3 Zen (Dev)" : "T3 Zen";
 }
 
 export function resolveHostedAppChannelLabel(channel: string | null | undefined): string | null {
@@ -39,25 +33,9 @@ export function resolveServerBackedAppStageLabel(input: {
     : input.fallbackStageLabel;
 }
 
-export function resolveServerBackedAppDisplayName(input: {
-  readonly baseName: string;
-  readonly fallbackDisplayName: string;
-  readonly fallbackStageLabel: string;
-  readonly primaryServerVersion: string | null | undefined;
-}): string {
-  const stageLabel = resolveServerBackedAppStageLabel({
-    primaryServerVersion: input.primaryServerVersion,
-    fallbackStageLabel: input.fallbackStageLabel,
-  });
-
-  return stageLabel === input.fallbackStageLabel
-    ? input.fallbackDisplayName
-    : formatAppDisplayName({ baseName: input.baseName, stageLabel });
-}
-
 /**
- * Names the open thread: `project / thread` on desktop, where the OS already
- * shows the app, with the app name appended in browser tabs.
+ * Browser tabs name the open thread. Desktop uses the native app title unless
+ * the user enabled thread context in the title for their screen reader.
  */
 export function resolveWindowTitle(input: {
   readonly appDisplayName: string;
@@ -69,7 +47,7 @@ export function resolveWindowTitle(input: {
 }): string {
   const threadTitle = input.threadTitle?.trim() ?? "";
   const status = input.screenReader?.threadStatus;
-  if (threadTitle === "") {
+  if (threadTitle === "" || (input.desktop && !input.screenReader)) {
     return status ? `${status}: ${input.appDisplayName}` : input.appDisplayName;
   }
 

@@ -19,7 +19,12 @@ legacy_custom="$applications_dir/T3 Code Custom.app"
 stage_target="$applications_dir/T3 Zen (Next).app"
 manual_stage="$applications_dir/.T3 Zen (Next).no-restart"
 stage_temp="$applications_dir/.T3 Zen (Staging.$$).app"
-target_bundles=("$install_target" "$legacy_fork" "$legacy_custom")
+target_bundles=(
+  "$install_target" "$legacy_fork" "$legacy_custom" "$applications_dir/T3 Code (Beta).app"
+)
+if [[ "$applications_dir" != /Applications ]]; then
+  target_bundles+=("/Applications/T3 Code (Beta).app" "/Applications/T3 Zen.app")
+fi
 
 held_build=false
 held_stage=false
@@ -133,11 +138,11 @@ sqlite_activity() {
     IFS='|' read -r reason table predicate <<< "$rule"
     schema_query+=" || EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='$table')"
   done
-  schema_query+=";"
+  schema_query+=" || (SELECT count(*) = 2 FROM sqlite_master WHERE type='table' AND name IN ('orchestration_v2_projection_threads','orchestration_v2_projection_run_attempts'));"
   schema=$("$sqlite" "${sqlite_args[@]}" "PRAGMA query_only = ON; $schema_query" && printf .) || return 1
   [[ "$schema" == *$'\n.' ]] || return 1
   schema=${schema%$'\n.'}
-  [[ "$schema" =~ ^[01]{8}$ ]] || return 1
+  [[ "$schema" =~ ^[01]{9}$ ]] || return 1
 
   # Use one read transaction for every count, and verify the table list in
   # that same snapshot in case a migration ran after the first query.
@@ -145,6 +150,13 @@ sqlite_activity() {
   for rule in "${rules[@]}"; do
     IFS='|' read -r reason table predicate <<< "$rule"
     if [[ "${schema:index:1}" == 1 ]]; then
+      if [[ "$reason" == provider_turns && "${schema:8:1}" == 1 ]]; then
+        # Deleting a thread can leave a running turn label on a cancelled attempt.
+        predicate+=" AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_threads t
+          JOIN orchestration_v2_projection_run_attempts a ON a.thread_id=t.thread_id
+          WHERE t.thread_id=$table.thread_id AND a.attempt_id=$table.run_attempt_id
+          AND t.deleted_at IS NOT NULL AND a.status='cancelled')"
+      fi
       sql+=" SELECT '$reason=' || count(*) FROM $table WHERE $predicate;"
     fi
     index=$((index + 1))
@@ -397,8 +409,8 @@ EOF_PLIST
 }
 
 build_fork() {
-  local output built_app plist plist_buddy bundle_name config entry old
-  local archives apps
+  local output built_app plist plist_buddy bundle_name config entry helper old
+  local archives
   source_script="$(cd -- "$(dirname -- "$0")" && pwd)/${0##*/}"
   cd -- "${source_script%/*}/.."
   export PATH="$PWD/node_modules/.bin:$PATH"
@@ -421,22 +433,23 @@ build_fork() {
   archives=("$output"/*.zip)
   [[ ${#archives[@]} == 1 ]] || { echo "Expected one desktop archive in $output" >&2; return 1; }
   ditto -x -k "${archives[0]}" "$output"
-  apps=("$output"/*.app)
-  [[ ${#apps[@]} == 1 ]] || { echo "Expected one .app in $output" >&2; return 1; }
-  built_app="${apps[0]}"
+  built_app="$output/T3 Zen.app"
+  [[ -d "$built_app" ]] || { echo "Expected T3 Zen.app in $output" >&2; return 1; }
   config="$built_app/Contents/Resources/app-update.yml"
   for entry in 'provider: github' 'owner: pingdotgg' 'repo: t3code'; do
     grep -Fxq "$entry" "$config" || { echo "Unexpected update feed in $config" >&2; return 1; }
   done
 
-  # Electron finds helper bundles by CFBundleName, so change only the display name.
+  # Electron resolves its helper relative to the packaged CFBundleName.
   plist="$built_app/Contents/Info.plist"
   plist_buddy=$(command -v PlistBuddy || printf '%s\n' /usr/libexec/PlistBuddy)
   "$plist_buddy" -c "Set :CFBundleDisplayName T3 Zen" "$plist" 2>/dev/null \
     || "$plist_buddy" -c "Add :CFBundleDisplayName string T3 Zen" "$plist"
   bundle_name=$("$plist_buddy" -c "Print :CFBundleName" "$plist")
-  [[ -d "$built_app/Contents/Frameworks/$bundle_name Helper.app" ]] \
-    || { echo "Missing helper for CFBundleName '$bundle_name' in $built_app" >&2; return 1; }
+  [[ "$bundle_name" == "T3 Zen" ]] \
+    || { echo "Unexpected CFBundleName '$bundle_name' in $built_app" >&2; return 1; }
+  helper="$built_app/Contents/Frameworks/T3 Zen Helper.app/Contents/MacOS/T3 Zen Helper"
+  [[ -x "$helper" ]] || { echo "Missing executable helper: $helper" >&2; return 1; }
   "$plist_buddy" -c "Delete :CFBundleIconName" "$plist" 2>/dev/null || true
   "$plist_buddy" -c "Set :CFBundleIconFile icon.icns" "$plist" 2>/dev/null \
     || "$plist_buddy" -c "Add :CFBundleIconFile string icon.icns" "$plist"

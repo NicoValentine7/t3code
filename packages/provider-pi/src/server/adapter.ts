@@ -4821,6 +4821,7 @@ function piQuestion(
     id: questionId,
     header: detail === undefined ? "Question" : questionTitle,
     question: detail ?? questionTitle,
+    ...(method === "select" ? { allowCustomAnswer: false } : {}),
     ...(method === "editor" ? { initialAnswer: recordString(event, "prefill") ?? "" } : {}),
     options,
   };

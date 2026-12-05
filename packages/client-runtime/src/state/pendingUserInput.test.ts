@@ -48,17 +48,32 @@ describe("resolvePendingUserInputAnswer", () => {
         { selectedOptionValues: ["Orchestration-first"] },
         "",
       ),
-    ).toEqual({ customAnswer: "" });
+    ).toEqual({ customAnswer: "", selectedOptionValues: ["Orchestration-first"] });
   });
 
-  it("prefers a custom answer over selected options", () => {
-    expect(
-      resolvePendingUserInputAnswer(singleSelectQuestion, {
-        selectedOptionValues: ["Orchestration-first"],
-        customAnswer: "Keep the existing envelope for one release",
-      }),
-    ).toBe("Keep the existing envelope for one release");
-  });
+  it.each([false, true])(
+    "submits all checked options and custom text with native multiSelect=%s",
+    (multiSelect) => {
+      const question = { ...singleSelectQuestion, multiSelect };
+      let draft = togglePendingUserInputOptionSelection(question, undefined, "Orchestration-first");
+      draft = setPendingUserInputCustomAnswer(
+        question,
+        draft,
+        "Keep the envelope\nfor one release",
+      );
+      expect(isPendingUserInputOptionSelected(question, draft, "Orchestration-first")).toBe(true);
+      draft = togglePendingUserInputOptionSelection(question, draft, "Node.js");
+      expect(draft.customAnswer).toBe("Keep the envelope\nfor one release");
+      expect(buildPendingUserInputAnswers([question], { scope: draft })).toEqual({
+        scope: multiSelect
+          ? ["Orchestration-first", "Node.js", "Keep the envelope\nfor one release"]
+          : "Orchestration-first\nNode.js\nKeep the envelope\nfor one release",
+      });
+      draft = togglePendingUserInputOptionSelection(question, draft, "Orchestration-first");
+      expect(isPendingUserInputOptionSelected(question, draft, "Orchestration-first")).toBe(false);
+      expect(isPendingUserInputOptionSelected(question, draft, "Node.js")).toBe(true);
+    },
+  );
 
   it("does not replace a required choice with a custom answer", () => {
     expect(

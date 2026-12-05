@@ -57,6 +57,68 @@ vi.mock("../auth/EnvironmentAuth.ts", async (importOriginal) => {
 const threadId = ThreadId.make("thread-1");
 const runId = RunId.make("run-1");
 
+it.effect("passes --client-request-id to thread mutations", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-request-id-" });
+    yield* persistServerRuntimeState({
+      path: path.join(baseDir, "userdata", "server-runtime.json"),
+      state: yield* makePersistedServerRuntimeState({
+        config: { host: "127.0.0.1", devUrl: undefined },
+        port: 3_773,
+      }),
+    });
+    const projectId = ProjectId.make("project-1");
+    const requests: Array<{ readonly tool: string; readonly requestId: unknown }> = [];
+    using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
+      Effect.succeed({
+        call: (tool, args) => {
+          if (tool === "t3_project_list") {
+            return Effect.succeed({
+              structuredContent: {
+                projects: [{ id: projectId, title: "Project", workspaceRoot: baseDir }],
+                nextCursor: null,
+              },
+            });
+          }
+          requests.push({ tool, requestId: args.clientRequestId });
+          return Effect.succeed({
+            structuredContent: {
+              projectId,
+              threadId,
+              link: "t3-thread://v2/env-1/thread-1",
+              messageId: "message-1",
+              runId,
+              status: "queued",
+              delivery: "queued",
+            },
+          });
+        },
+      }),
+    );
+    const run = Command.runWith(threadCommand, { version: "0.0.0" });
+    yield* run(["start", projectId, "hi", "--base-dir", baseDir, "--client-request-id", "first"]);
+    yield* run(["send", threadId, "hi", "--base-dir", baseDir, "--client-request-id", "second"]);
+    yield* run(["send", threadId, "hi", "--base-dir", baseDir]);
+    assert.deepStrictEqual(requests, [
+      { tool: "t3_thread_launch", requestId: "first" },
+      { tool: "t3_thread_send", requestId: "second" },
+      { tool: "t3_thread_send", requestId: undefined },
+    ]);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        NetService.layer,
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
+      ),
+    ),
+  ),
+);
+
 it.effect("list includes delegated threads across pages and still leaves out subagents", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;

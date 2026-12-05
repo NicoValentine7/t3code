@@ -3,6 +3,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { findProjectByPath } from "@t3tools/client-runtime/state/projects";
 import {
   createEnvironmentRpcCommand,
+  settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -147,7 +148,7 @@ export async function launchForkUpdateThread(input: ForkUpdateInput, services: L
   await services.navigate(buildThreadRouteParams(scopeThreadRef(environmentId, threadId)));
 }
 
-// The menu, sidebar and settings can all request the same launch while its RPC is pending.
+// The menu and settings can request the same launch while its RPC is pending.
 let launchPending = false;
 export function useLaunchForkUpdateThread() {
   const gt = useGT();
@@ -160,8 +161,8 @@ export function useLaunchForkUpdateThread() {
   return async (input: ForkUpdateInput) => {
     if (launchPending) return;
     launchPending = true;
-    try {
-      await launchForkUpdateThread(input, {
+    const result = await settlePromise(() =>
+      launchForkUpdateThread(input, {
         environmentId:
           hasSnapshot && environment?.connection.phase === "connected" ? environmentId : null,
         projects: readProjects(),
@@ -177,15 +178,16 @@ export function useLaunchForkUpdateThread() {
           if (result._tag === "Failure") throw squashAtomCommandFailure(result);
         },
         navigate: (params) => navigate({ to: "/$environmentId/$threadId", params }),
-      });
-    } catch (error) {
+      }),
+    );
+    launchPending = false;
+    if (result._tag === "Failure") {
+      const error = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
         title: gt`Could not open fork update thread`,
         description: error instanceof Error ? error.message : String(error),
       });
-    } finally {
-      launchPending = false;
     }
   };
 }

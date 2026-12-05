@@ -23,7 +23,6 @@ import {
 } from "@t3tools/client-runtime/state/thread-search";
 import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@t3tools/shared/paletteSearch";
 import {
-  type ContextMenuItem,
   type EnvironmentId,
   type ResolvedKeybindingsConfig,
   type ScopedThreadRef,
@@ -629,31 +628,6 @@ export function filterSidebarV2VisibleThreads<
   );
 }
 
-export function buildBulkTitleRegenerationContextMenuItem(input: {
-  supportedCount: number;
-  actionableCount: number;
-}): ContextMenuItem<"regenerate-title"> | null {
-  if (input.supportedCount === 0) return null;
-  if (input.actionableCount === 0) {
-    return {
-      id: "regenerate-title",
-      label: m(msg`Regenerating… (${{ count: input.supportedCount }})`),
-      disabled: true,
-    };
-  }
-  return {
-    id: "regenerate-title",
-    label: m(msg`Regenerate titles (${{ count: input.actionableCount }})`),
-  };
-}
-
-export function buildBulkUnpinContextMenuItem(input: {
-  pinnedCount: number;
-}): ContextMenuItem<"unpin"> | null {
-  if (input.pinnedCount === 0) return null;
-  return { id: "unpin", label: m(msg`Unpin (${{ count: input.pinnedCount }})`) };
-}
-
 export interface ThreadStatusPill {
   /** A `msg()` string; render it through `useMessages()`. */
   label: string;
@@ -1223,30 +1197,6 @@ export function filterSidebarProjectScopeItems<TItem extends { readonly value: s
       item.value !== ADD_PROJECT_SCOPE_ITEM_VALUE &&
       input.matches(item, query),
   );
-}
-
-interface SidebarProjectScopeMenuState {
-  readonly open: boolean;
-  readonly query: string;
-}
-
-type SidebarProjectScopeMenuAction =
-  | { readonly type: "query-changed"; readonly query: string }
-  | { readonly type: "open-changed"; readonly open: boolean }
-  | { readonly type: "project-settings-opened" };
-
-export function reduceSidebarProjectScopeMenuState(
-  state: SidebarProjectScopeMenuState,
-  action: SidebarProjectScopeMenuAction,
-): SidebarProjectScopeMenuState {
-  switch (action.type) {
-    case "query-changed":
-      return { ...state, query: action.query };
-    case "open-changed":
-      return { open: action.open, query: "" };
-    case "project-settings-opened":
-      return { open: false, query: "" };
-  }
 }
 
 export function resolveWorkingStartedAt(

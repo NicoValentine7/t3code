@@ -6,6 +6,7 @@ import {
   type AuthCreatePairingCredentialInput,
   type EnvironmentCloudLinkStateResult,
   EnvironmentHttpApi,
+  EnvironmentId,
   MCP_PEER_LINK_SOFTWARE_ID,
   mcpClientScopes,
 } from "@t3tools/contracts";
@@ -28,6 +29,7 @@ import * as ServerConfig from "../config.ts";
 import { makeDpopKey } from "./dpop.testkit.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerHttp from "../http.ts";
+import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
@@ -194,6 +196,60 @@ const authorizeParams = (clientId: string, redirect = "http://localhost:51234/ca
   state: "state-1",
   resource: `${ORIGIN}/mcp`,
 });
+
+it.effect("keeps local CLI retries in the same request namespace across sessions", () =>
+  Effect.gen(function* () {
+    const auth = yield* EnvironmentAuth.EnvironmentAuth;
+    const authenticator = yield* McpHttpServer.McpClientAuthenticator;
+    const issue = (peerLink: boolean, localCli = false) =>
+      auth.issueMcpClientSession({
+        label: "t3 thread cli",
+        access: "full-access",
+        peerLink,
+        client: { deviceType: "bot" },
+        ...(localCli ? { localCli } : {}),
+      });
+    const authenticate = (token: string) =>
+      authenticator.authenticate(
+        HttpServerRequest.fromWeb(at("/mcp", { headers: { authorization: `Bearer ${token}` } })),
+      );
+
+    for (const peerLink of [false, true]) {
+      const first = yield* issue(peerLink);
+      const second = yield* issue(peerLink);
+      expect(first.sessionId).not.toBe(second.sessionId);
+      expect((yield* authenticate(first.token))?.requestNamespace).toBe(
+        `client:${first.sessionId}`,
+      );
+      expect((yield* authenticate(second.token))?.requestNamespace).toBe(
+        `client:${second.sessionId}`,
+      );
+    }
+
+    const first = yield* issue(false, true);
+    const firstScope = yield* authenticate(first.token);
+    yield* auth.revokeSession(first.sessionId);
+    expect(yield* authenticate(first.token)).toBeUndefined();
+
+    const second = yield* issue(false, true);
+    const secondScope = yield* authenticate(second.token);
+    expect(first.sessionId).not.toBe(second.sessionId);
+    expect(firstScope).toBeDefined();
+    expect(secondScope?.requestNamespace).toBe(firstScope?.requestNamespace);
+  }).pipe(
+    Effect.provide(
+      McpOAuth.layerMcpClientAuthenticator.pipe(
+        Layer.provideMerge(layerEnvironmentAuth),
+        Layer.provide(
+          Layer.mock(ServerEnvironment.ServerEnvironment)({
+            getEnvironmentId: Effect.succeed(EnvironmentId.make("mcp-oauth-test")),
+          }),
+        ),
+        Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+  ),
+);
 
 it.effect("derives discovery metadata from the origin the client reached", () =>
   withRoutes((handler) =>

@@ -6,7 +6,7 @@ import {
   settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { T, useGT } from "gt-react";
 
 import { useEnvironmentProviders, useEnvironments } from "~/state/environments";
@@ -15,6 +15,7 @@ import { useEnvironmentsWithScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import {
   canOneClickUpdateProviderCandidate,
+  claimAutomaticProviderUpdate,
   collectProviderUpdateCandidates,
   getProviderUpdateRunToastView,
   type ProviderUpdateRun,
@@ -94,19 +95,28 @@ export function useProviderUpdates() {
       : [];
   });
 
-  const updateAll = async ({ quiet = false }: { readonly quiet?: boolean } = {}) => {
+  const updateAll = async ({
+    quiet = false,
+    attempted,
+  }: { readonly quiet?: boolean; readonly attempted?: Set<string> } = {}) => {
     const runs = await Promise.all(
       machines.flatMap(({ environmentId, label, candidates }) =>
-        candidates.map(async (candidate): Promise<ProviderUpdateRun> => ({
-          environmentId,
-          machineLabel: label,
-          driver: candidate.driver,
-          instanceId: candidate.instanceId,
-          result: await updateProvider({
+        candidates
+          .filter(
+            (candidate) =>
+              attempted === undefined ||
+              claimAutomaticProviderUpdate(attempted, environmentId, candidate),
+          )
+          .map(async (candidate): Promise<ProviderUpdateRun> => ({
             environmentId,
-            input: { provider: candidate.driver, instanceId: candidate.instanceId },
-          }),
-        })),
+            machineLabel: label,
+            driver: candidate.driver,
+            instanceId: candidate.instanceId,
+            result: await updateProvider({
+              environmentId,
+              input: { provider: candidate.driver, instanceId: candidate.instanceId },
+            }),
+          })),
       ),
     );
     const view = quiet ? null : getProviderUpdateRunToastView(runs);
@@ -122,6 +132,19 @@ export function useProviderUpdates() {
   };
 
   return { machines, updateAll };
+}
+
+const automaticUpdateAttempts = new Set<string>();
+
+export function ProviderAutoUpdates() {
+  const { machines, updateAll } = useProviderUpdates();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reconcile connected provider snapshots with the background installer
+  useEffect(() => {
+    if (machines.length > 0) {
+      void settlePromise(() => updateAll({ quiet: true, attempted: automaticUpdateAttempts }));
+    }
+  }, [machines, updateAll]);
+  return null;
 }
 
 export function ProviderUpdatesAction() {

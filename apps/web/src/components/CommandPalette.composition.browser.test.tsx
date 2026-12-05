@@ -103,6 +103,7 @@ vi.mock("../hooks/useHandleNewThread", () => ({
     activeDraftThread: null,
     activeThread: null,
     defaultProjectRef: null,
+    routeThreadRef: null,
     handleNewThread: scopes.openDraft,
   }),
   useNewThreadHandler: () => async () => undefined,
@@ -163,6 +164,7 @@ vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   useProjects: () => [],
   useThreadShells: () => [],
+  useQuietThreadProjection: () => null,
   useVisibleThreadShells: () => [],
   useHiddenThreadKeys: () => new Set(),
   useAnyEnvironmentHiding: () => false,
@@ -544,10 +546,7 @@ it("keeps a reopened palette open after a late folder pick", async () => {
   await act(() => openCommandPalette({ open: "add-project" }));
   await page.getByText("Local folder", { exact: true }).click();
   const search = page.getByRole("combobox");
-  page
-    .getByRole("button", { name: /^Open in / })
-    .element()
-    .focus();
+  page.getByRole("button", { name: "Choose folder" }).element().focus();
   await userEvent.keyboard("{Enter}");
   expect(pickFolder).toHaveBeenCalledOnce();
   await userEvent.keyboard("{Escape}");

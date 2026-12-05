@@ -23,9 +23,7 @@ export type ThreadActionMenuId =
   | "rename"
   | "regenerate-title"
   | "mark-unread"
-  | "share-guest"
   | "move-workspace"
-  | "continue-elsewhere"
   | "copy"
   | "copy-path"
   | "copy-branch"
@@ -126,9 +124,7 @@ export interface ThreadActionMenuState {
   };
   readonly snoozePresets: ReadonlyArray<SnoozePreset>;
   /** Guest links need their own grant, so the caller checks it instead of `canOperate`. */
-  readonly canShareWithGuest?: boolean;
   /** The thread's machine offers links, this client may move threads, and no move is under way. */
-  readonly canContinueElsewhere?: boolean;
   readonly canMoveWorkspace?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
@@ -141,7 +137,6 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
     "new-thread-on-branch",
     "project-settings",
     "mark-unread",
-    "share-guest",
     "copy",
     "copy-path",
     "copy-branch",
@@ -170,7 +165,50 @@ export function isThreadTriageAction(action: string): boolean {
   );
 }
 
+type ThreadContextMenuId = Extract<ThreadActionMenuId, "rename" | "archive" | "delete">;
+type ThreadContextMenuState = Pick<ThreadActionMenuState, "canOperate" | "canRename" | "isRunning">;
+
+function renameThreadItem(state: ThreadContextMenuState, resolve: MessageResolver) {
+  return {
+    id: "rename",
+    label: resolve(msg("Rename thread")),
+    icon: "pencil",
+    disabled: !state.canOperate || state.canRename === false,
+  } as const;
+}
+
+function archiveThreadItem(state: ThreadContextMenuState, resolve: MessageResolver) {
+  return {
+    id: "archive",
+    label: resolve(msg("Archive thread")),
+    icon: "archive",
+    disabled: !state.canOperate || state.isRunning,
+    separatorBefore: true,
+  } as const;
+}
+
+function deleteThreadItem(state: ThreadContextMenuState, resolve: MessageResolver) {
+  return {
+    id: "delete",
+    label: resolve(msg({ context: "verb, delete the thread" })`Delete`),
+    destructive: true,
+    icon: "trash",
+    disabled: !state.canOperate,
+  } as const;
+}
+
 export function buildThreadActionMenuItems(
+  state: ThreadContextMenuState,
+  resolve: MessageResolver = m,
+): ReadonlyArray<ContextMenuItem<ThreadContextMenuId>> {
+  return [
+    renameThreadItem(state, resolve),
+    archiveThreadItem(state, resolve),
+    deleteThreadItem(state, resolve),
+  ];
+}
+
+export function buildThreadCommandMenuItems(
   state: ThreadActionMenuState,
   resolve: MessageResolver = m,
 ): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
@@ -229,13 +267,7 @@ export function buildThreadActionMenuItems(
               },
         ]
       : []),
-    {
-      id: "rename",
-      label: resolve(msg("Rename thread")),
-      icon: "pencil",
-      disabled: state.canRename === false,
-      separatorBefore: true,
-    },
+    renameThreadItem(state, resolve),
     ...(state.supports.titleRegeneration
       ? [
           {
@@ -251,26 +283,12 @@ export function buildThreadActionMenuItems(
     ...(state.hasCompletedRun && !state.isRunning
       ? [{ id: "mark-unread" as const, label: resolve(msg("Mark unread")), icon: "mail-open" }]
       : []),
-    ...(state.canShareWithGuest
-      ? [{ id: "share-guest" as const, label: resolve(msg("Share with guest")), icon: "user-plus" }]
-      : []),
     ...(state.canMoveWorkspace
       ? [
           {
             id: "move-workspace" as const,
             label: resolve(msg("Move to project…")),
             icon: "folder",
-            disabled: state.isRunning,
-          },
-        ]
-      : []),
-    ...(state.canContinueElsewhere
-      ? [
-          {
-            id: "continue-elsewhere" as const,
-            label: resolve(msg("Continue on another machine…")),
-            icon: "monitor-up",
-            // A move waits for nothing: the server refuses one while a turn runs.
             disabled: state.isRunning,
           },
         ]
@@ -346,19 +364,8 @@ export function buildThreadActionMenuItems(
       ],
     },
     { id: "project-settings", label: resolve(msg("Project settings")), icon: "settings" },
-    {
-      id: "archive",
-      label: resolve(msg("Archive thread")),
-      icon: "archive",
-      disabled: state.isRunning,
-      separatorBefore: true,
-    },
-    {
-      id: "delete",
-      label: resolve(msg({ context: "verb, delete the thread" })`Delete`),
-      destructive: true,
-      icon: "trash",
-    },
+    archiveThreadItem(state, resolve),
+    deleteThreadItem(state, resolve),
   ];
   return state.canOperate
     ? items

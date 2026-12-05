@@ -33,19 +33,18 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   trackRpcRequestSent: () => {},
 }));
 
-it("offers snooze on an active thread row inside a boring sidebar folder", async () => {
+it("offers snooze on a compact active thread row", async () => {
   await page.viewport(1400, 900);
   const thread = threadWithHistory("snoozable", 1);
   using _environment = installFakeEnvironment([thread]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
-    boringSidebarEnabled: true,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   const router = getRouter(createMemoryHistory({ initialEntries: ["/"] }));
   await router.load();
   await using _app = await render(<AppRoot router={router} />, { router: false });
-  const row = page.getByTestId("sidebar-row-folder").filter({ hasText: thread.title });
+  const row = page.getByTestId("sidebar-row-card").filter({ hasText: thread.title });
   await expect.element(row.getByRole("button", { name: "Settle thread" })).toBeInTheDocument();
   await expect.element(row.getByRole("button", { name: "Snooze thread" })).toBeInTheDocument();
 
@@ -55,6 +54,6 @@ it("offers snooze on an active thread row inside a boring sidebar folder", async
   const label = settle.parentElement?.previousElementSibling;
   expect(label && getComputedStyle(label).pointerEvents).toBe("none");
   for (const name of ["Settle thread", "Snooze thread"]) {
-    expect(row.getByRole("button", { name }).element().getBoundingClientRect().height).toBe(24);
+    expect(row.getByRole("button", { name }).element().getBoundingClientRect().height).toBe(20);
   }
 });

@@ -13702,7 +13702,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
 
           if (toolName === "AskUserQuestion") {
-            const questions = claudeUserInputQuestions(nativeToolInput);
+            const questions = claudeUserInputQuestions(nativeToolInput).map((question) =>
+              options?.startToolCall === false
+                ? { ...question, allowCustomAnswer: false }
+                : question,
+            );
             const artifacts = yield* buildApprovalRequestArtifacts({
               context,
               nativeItemId: nativeRequestId,

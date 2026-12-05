@@ -1,6 +1,6 @@
-import type { ScopedProjectRef } from "@t3tools/contracts";
+import { resolveProjectProviderInstanceEnabled, type ScopedProjectRef } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
+import { recommendEntryModel, resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { resolveProjectDefaultProviderModelSelection } from "../providerInstances";
@@ -20,18 +20,35 @@ export function seedDraftModelSelection(draftId: DraftId, projectRef: ScopedProj
     ? resolveProjectSettings(settings, projectRef.projectId, project ?? undefined).settings
         .defaultModelSelection
     : (project?.defaultModelSelection ?? null);
+  const now = Date.now();
+  const sticky = store.stickyActiveProvider !== null;
+  const automaticSelection =
+    !defaultSelection && !sticky && settings
+      ? recommendEntryModel(
+          providers.filter((provider) =>
+            resolveProjectProviderInstanceEnabled(
+              settings,
+              projectRef.projectId,
+              provider.instanceId,
+            ),
+          ),
+          now,
+        )?.selection
+      : undefined;
   const resolution = resolveNewThreadModelSelection({
     defaultSelection:
       defaultSelection ??
-      (useComposerDraftStore.getState().stickyActiveProvider !== null || !settings
+      (sticky || !settings
         ? null
         : resolveProjectDefaultProviderModelSelection(providers, settings, projectRef.projectId)),
     fallbackSelection: settings?.fallbackModelSelection ?? null,
     providers,
     ...(settings ? { settings } : {}),
     projectId: projectRef.projectId,
-    now: Date.now(),
+    now,
   });
-  const selection = resolution.fallback ? resolution.selection : defaultSelection;
+  const selection = resolution.fallback
+    ? resolution.selection
+    : (defaultSelection ?? automaticSelection);
   if (selection) store.setModelSelection(draftId, selection, { replaceOptions: true });
 }

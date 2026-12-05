@@ -19,6 +19,7 @@ In **Settings → Voice → Transcription**, filter by language, download a mode
 ## Dictate and shortcuts
 
 - Press the microphone button or `mod+shift+d` to start/stop (`Esc` discards; max recording length: **5 minutes**).
+- In chat, the shortcut also works with focus outside the composer. While answering a question that accepts typed text, the transcript goes into your answer alongside any checked options.
 - Configure tap vs. hold behavior in **Settings → Voice → Dictation shortcut** (**Auto**, **Hold**, or **Toggle**), or remap the chord in [Keybindings](./keybindings.md).
 - Pressing **Send** (or Save/Comment/Submit) while recording finishes transcription and submits automatically.
 

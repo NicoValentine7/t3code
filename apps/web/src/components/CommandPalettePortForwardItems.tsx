@@ -6,10 +6,9 @@ import {
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
-import { CableIcon, ClipboardCopyIcon, ExternalLinkIcon, SquareIcon } from "lucide-react";
+import { CableIcon, ClipboardCopyIcon, SquareIcon } from "lucide-react";
 
 import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
-import { readLocalApi } from "../localApi";
 import { useThreadDiscoveredPorts } from "../portDiscoveryState";
 import { useEnvironments } from "../state/environments";
 import {
@@ -103,16 +102,6 @@ export function useCommandPalettePortForwardItem(input: {
           value: "port-forward-actions",
           label: address,
           items: [
-            {
-              kind: "action",
-              value: "port-forward:open",
-              title: gt`Open in browser`,
-              searchTerms: ["open", "browser"],
-              icon: <ExternalLinkIcon className={ITEM_ICON_CLASS} />,
-              run: async () => {
-                await readLocalApi()?.shell.openExternal(forwardedUrl(forward));
-              },
-            },
             {
               kind: "action",
               value: "port-forward:copy",

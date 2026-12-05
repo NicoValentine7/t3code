@@ -28,7 +28,7 @@ export type SideChatMessage = Pick<
 /**
  * Starts side chats from `threadRef`, or offers none when it is null. `open` forks the
  * thread's latest stable point, sends `message` there with `readSettings()`, the parent
- * composer's settings, and shows the tab. It resolves false when the side chat did not
+ * composer's settings, and opens the floating chat. It resolves false when the side chat did not
  * start, or another one is still starting.
  */
 export function useSideChat(input: {
@@ -120,7 +120,7 @@ export function useSideChat(input: {
     } else if (modelSelection !== undefined) {
       useComposerDraftStore.getState().setModelSelection(targetRef, modelSelection);
     }
-    useRightPanelStore.getState().openThread(threadRef, targetThreadId);
+    useRightPanelStore.getState().openFloatingSideChat(threadRef, targetThreadId);
     return true;
   };
   const open = async (message?: SideChatMessage) => {

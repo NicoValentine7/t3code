@@ -9,6 +9,7 @@ import { VoiceInputPill, VoiceWaveform } from "./VoiceInputPill";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
+import { Kbd } from "../ui/kbd";
 import { Spinner } from "../ui/spinner";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -110,10 +111,10 @@ function ShortcutTooltip(props: {
     <SharedTooltipTrigger
       render={props.children}
       label={
-        <>
+        <span className="inline-flex items-center gap-1.5">
           {props.label}
-          {props.shortcut ? ` (${props.shortcut})` : ""}
-        </>
+          {props.shortcut ? <Kbd>{props.shortcut}</Kbd> : null}
+        </span>
       }
     />
   );

@@ -45,7 +45,11 @@ import {
 
 import { isElectron } from "../../env";
 import { useOpenInPreferredEditor } from "../../editorPreferences";
-import { formatShortcutKeyParts, formatShortcutLabel } from "../../keybindings";
+import {
+  isWebKeybindingAvailable,
+  formatShortcutKeyParts,
+  formatShortcutLabel,
+} from "../../keybindings";
 import { cn } from "../../lib/utils";
 import { serverEnvironment } from "../../state/server";
 import { useSettingsScope } from "./SettingsScopeContext";
@@ -1506,7 +1510,9 @@ function keybindingAnchorIds(rows: ReturnType<typeof buildKeybindingRows>) {
 function useKeybindingCatalog() {
   const sendShortcut = useClientSettings((settings) => settings.sendShortcut);
   const serverKeybindings = useSettingsScope().environment?.serverConfig?.keybindings;
-  const merged = mergeWithDefaultKeybindings(serverKeybindings ?? []);
+  const merged = mergeWithDefaultKeybindings(serverKeybindings ?? []).filter(({ command }) =>
+    isWebKeybindingAvailable(command),
+  );
   const m = useMessages();
   return {
     commandOptions: buildKeybindingCommandOptions(merged, m),

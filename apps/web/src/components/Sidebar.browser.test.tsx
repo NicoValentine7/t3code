@@ -27,7 +27,6 @@ import {
   ThreadId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -99,9 +98,9 @@ vi.mock("../commandPaletteBus", () => ({
   openCommandPalette: vi.fn(),
   isCommandPaletteOpen: () => false,
 }));
-vi.mock("./sidebar/SidebarChrome", () => ({
+vi.mock("./sidebar/SidebarChrome", async (original) => ({
+  ...(await original<typeof import("./sidebar/SidebarChrome")>()),
   SidebarChromeHeader: () => null,
-  SidebarChromeFooter: () => null,
 }));
 
 function project(id: string): Project {
@@ -150,6 +149,7 @@ describe("sidebar header new thread", () => {
         openScratchProject: async () => null,
         startScratchThread,
       });
+
       const startThread = vi.fn().mockResolvedValue(null);
       vi.mocked(useProjects).mockReturnValue(projects);
       vi.mocked(useHandleNewThread).mockReturnValue({
@@ -187,8 +187,8 @@ describe("sidebar header new thread", () => {
   );
 });
 
-// regression: #41549 a grouped project's folder New thread went to the primary copy
-describe("sidebar project folder new thread", () => {
+// regression: #41549 project-specific creation must target the viewed copy
+describe("sidebar project-specific new thread", () => {
   it("starts in the copy of the viewed thread, as the new-thread shortcut does", async () => {
     using stack = new DisposableStack();
     const previousSettings = getClientSettings();
@@ -225,6 +225,7 @@ describe("sidebar project folder new thread", () => {
     vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef });
     const dev1ProjectRef = scopeProjectRef(dev1, dev1Copy.id);
     const startThread = vi.fn().mockResolvedValue(null);
+
     vi.mocked(useHandleNewThread).mockReturnValue({
       activeDraftThread: null,
       activeThread: dev1Thread,
@@ -240,7 +241,9 @@ describe("sidebar project folder new thread", () => {
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
       </SidebarProvider>,
     );
-    await userEvent.click(screen.getByRole("button", { name: "New thread in acme/demo-repo" }));
+    await userEvent.click(screen.getByRole("button", { name: "New thread", exact: true }), {
+      modifiers: ["Shift"],
+    });
 
     expect(startThread).toHaveBeenCalledExactlyOnceWith(dev1ProjectRef);
   });
@@ -319,7 +322,7 @@ function threadShell(projectId: ProjectId, index: number): EnvironmentThreadShel
 
 describe("sidebar project labels for older records", () => {
   it.each(["repository", "repository_path", "separate"] as const)(
-    "keeps names on pinned and unpinned threads when grouping by %s",
+    "keeps the project in the accessible name of each row when grouping by %s",
     async (mode) => {
       using stack = new DisposableStack();
       const previousSettings = getClientSettings();
@@ -361,7 +364,9 @@ describe("sidebar project labels for older records", () => {
       );
       for (const thread of [pinned, unpinned, current]) {
         const row = screen.getByRole("button", { name: new RegExp(thread.title) });
-        await expect.element(row.getByText("Desktop", { exact: true })).toBeInTheDocument();
+        await expect.element(row).toBeVisible();
+        expect(row.element().getAttribute("aria-label")).toContain("Desktop");
+        await expect.element(row.getByText("Desktop", { exact: true })).not.toBeInTheDocument();
       }
     },
   );
@@ -733,14 +738,16 @@ describe("sidebar settle and advance", () => {
 });
 
 describe("sidebar thread menu", () => {
-  it("tells the menu whether the keyboard opened it", async () => {
+  it("opens the same three thread actions by keyboard and mouse", async () => {
     const activeProject = project("active");
+    const otherProject = project("other");
     const thread = threadShell(activeProject.id, 0);
+    const otherThread = threadShell(otherProject.id, 1);
     const threadRef = { environmentId: activeProject.environmentId, threadId: thread.id };
     const show = vi.fn().mockResolvedValue(null);
     vi.mocked(readLocalApi).mockReturnValue({ contextMenu: { show } } as unknown as LocalApi);
-    vi.mocked(useProjects).mockReturnValue([activeProject]);
-    vi.mocked(useQuietThreadShells).mockReturnValue([thread]);
+    vi.mocked(useProjects).mockReturnValue([activeProject, otherProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([thread, otherThread]);
     vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef });
     vi.mocked(useHandleNewThread).mockReturnValue({
       activeDraftThread: null,
@@ -768,6 +775,10 @@ describe("sidebar thread menu", () => {
     await userEvent.click(row, { button: "right" });
     await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(2));
     expect(show.mock.lastCall?.[2]).toBe("mouse");
+
+    for (const [items] of show.mock.calls) {
+      expect(items.map((item: { id: string }) => item.id)).toEqual(["rename", "archive", "delete"]);
+    }
   });
 });
 
@@ -787,7 +798,7 @@ async function usePhoneViewport() {
 }
 
 describe("sidebar thread menu on a phone", () => {
-  it("closes the sheet when New thread on branch starts the thread", async () => {
+  it("offers the same three actions for a branch thread in the mobile sheet", async () => {
     await using _viewport = await usePhoneViewport();
     const activeProject = project("active");
     const thread = makeThreadFixture({
@@ -798,8 +809,8 @@ describe("sidebar thread menu on a phone", () => {
       branch: "feature/login",
     });
     const threadRef = { environmentId: activeProject.environmentId, threadId: thread.id };
-    const show = vi.fn().mockResolvedValue("new-thread-on-branch");
-    const startThread = vi.fn().mockResolvedValue(null);
+    const show = vi.fn().mockResolvedValue(null);
+
     vi.mocked(readLocalApi).mockReturnValue({ contextMenu: { show } } as unknown as LocalApi);
     vi.mocked(useProjects).mockReturnValue([activeProject]);
     vi.mocked(useQuietThreadShells).mockReturnValue([thread]);
@@ -812,7 +823,7 @@ describe("sidebar thread menu on a phone", () => {
         projectId: activeProject.id,
       },
       defaultProjectFallbackReady: true,
-      handleNewThread: startThread,
+      handleNewThread: vi.fn().mockResolvedValue(null),
       routeDraftId: null,
       routeThreadRef: threadRef,
     });
@@ -825,12 +836,12 @@ describe("sidebar thread menu on a phone", () => {
     await userEvent.click(screen.getByRole("button", { name: "Sheet closed" }));
     await expect.element(screen.getByRole("button", { name: "Sheet open" })).toBeInTheDocument();
     await userEvent.click(screen.getByText("Branch thread").first(), { button: "right" });
-    await vi.waitFor(() => expect(startThread).toHaveBeenCalledTimes(1));
-    expect(startThread.mock.lastCall?.[1]).toMatchObject({ branch: "feature/login" });
-    await expect.element(screen.getByRole("button", { name: "Sheet closed" })).toBeInTheDocument();
+    await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(1));
+    const items = show.mock.lastCall?.[0];
+    expect(items.map((item: { id: string }) => item.id)).toEqual(["rename", "archive", "delete"]);
   });
 
-  it("closes the sheet when Add project opens the picker, as New thread does", async () => {
+  it("keeps search and settings in the mobile sidebar without an add-project entry", async () => {
     await using _viewport = await usePhoneViewport();
     vi.mocked(useProjects).mockReturnValue([]);
     vi.mocked(useQuietThreadShells).mockReturnValue([]);
@@ -852,14 +863,19 @@ describe("sidebar thread menu on a phone", () => {
       </SidebarProvider>,
     );
     await userEvent.click(screen.getByRole("button", { name: "Sheet closed" }));
-    await userEvent.click(screen.getByRole("button", { name: "Add project" }));
-    expect(openCommandPalette).toHaveBeenCalledExactlyOnceWith({ open: "add-project" });
+    await expect.element(screen.getByRole("combobox", { name: "Search threads" })).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Add project" }))
+      .not.toBeInTheDocument();
+    await expect.element(screen.getByRole("button", { name: "New thread" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(openCommandPalette).not.toHaveBeenCalled();
     await expect.element(screen.getByRole("button", { name: "Sheet closed" })).toBeInTheDocument();
   });
 });
 
 describe("sidebar selection menu", () => {
-  it("counts only the selected threads Settle will settle", async () => {
+  it("limits the selected threads menu to archive and delete", async () => {
     const activeProject = project("active");
     const activeThread = threadShell(activeProject.id, 0);
     const settledThread = makeThreadFixture({
@@ -902,8 +918,9 @@ describe("sidebar selection menu", () => {
     selection.toggleThread(scopedThreadKey(settledRef));
     await userEvent.click(screen.getByText("Thread 0").first(), { button: "right" });
     await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(1));
-    const settleItem = show.mock.lastCall?.[0].find((item: { id: string }) => item.id === "settle");
-    expect(settleItem?.label).toBe("Settle (1)");
+    const items = show.mock.lastCall?.[0];
+    expect(items.map((item: { id: string }) => item.id)).toEqual(["rename", "archive", "delete"]);
+    expect(items[0].disabled).toBe(true);
     selection.clearSelection();
   });
 });
@@ -1029,215 +1046,8 @@ function overflowingParts(card: HTMLElement) {
 describe("sidebar thread card layout", () => {
   const states = ["plain", "long", "linked", "working", "pinned"] as const;
   const RUNNING_TERMINALS = ["term-1"];
-  // Heights per thread state, in the order above, including the li's py-0.5.
-  it.each([
-    { name: "default", layout: {}, heights: [82, 82, 82, 82, 82] },
-    // Heights are measured back at the 16px default, so the card must scale with its contents.
-    {
-      name: "default, 20px interface font",
-      layout: {},
-      fontSize: 20,
-      heights: [82, 82, 82, 82, 82],
-    },
-    {
-      name: "title beside the project icon",
-      layout: {
-        top: ["projectIcon", "title", "spacer", "time"],
-        middle: ["projectName"],
-        bottom: ["branch", "spacer", "terminals", "pullRequest", "issues", "agents"],
-      },
-      heights: [82, 82, 82, 82, 82],
-    },
-    {
-      name: "everything on one line",
-      layout: {
-        top: [
-          "projectIcon",
-          "projectName",
-          "title",
-          "branch",
-          "terminals",
-          "pullRequest",
-          "issues",
-          "agents",
-          "spacer",
-          "time",
-        ],
-        middle: [],
-        bottom: [],
-        hidden: ["environment"],
-      },
-      heights: [40, 40, 40, 40, 40],
-    },
-    {
-      name: "fixed height",
-      layout: {
-        top: ["projectIcon", "projectName", "spacer"],
-        middle: ["title"],
-        bottom: ["branch", "spacer", "agents"],
-        // An older layout that kept only one line still means a fixed height.
-        keep: ["bottom"],
-      },
-      heights: [82, 82, 82, 82, 82],
-    },
-    {
-      // A kept line with nothing on it still folds.
-      name: "fixed height, title on top, empty middle",
-      layout: {
-        top: ["projectIcon", "title", "time"],
-        middle: [],
-        bottom: ["branch", "spacer", "pullRequest", "agents"],
-        hidden: ["projectName", "terminals", "issues"],
-        keep: ["middle", "bottom"],
-      },
-      heights: [58, 58, 58, 58, 58],
-    },
-    {
-      name: "fixed height with only the title",
-      layout: {
-        top: [],
-        middle: ["title"],
-        bottom: [],
-        hidden: [
-          "projectIcon",
-          "projectName",
-          "branch",
-          "agents",
-          "environment",
-          "terminals",
-          "subagents",
-          "pullRequest",
-          "issues",
-        ],
-        keep: ["middle", "bottom"],
-      },
-      heights: [64, 64, 64, 64, 64],
-    },
-    {
-      name: "fixed height with only agents under the title",
-      layout: {
-        top: ["projectIcon", "projectName"],
-        middle: ["title"],
-        bottom: ["spacer", "agents"],
-        hidden: ["branch", "terminals", "pullRequest", "issues", "time"],
-        keep: ["middle", "bottom"],
-      },
-      heights: [82, 82, 82, 82, 82],
-    },
-    {
-      // The time keeps a sparse card's last line, so that line never folds.
-      name: "time on the bottom line",
-      layout: {
-        top: ["projectIcon", "projectName"],
-        middle: ["title"],
-        bottom: ["branch", "spacer", "time"],
-      },
-      heights: [82, 82, 82, 82, 82],
-    },
-    {
-      // Under Fit, only the long title takes a second line; the hint stays at one line.
-      name: "title wrapping onto two lines",
-      layout: { middle: ["title:wrap"] },
-      heights: [82, 102, 82, 82, 82],
-      reserved: [82, 82, 82, 82, 82],
-    },
-    {
-      // Same height reserves the second line on every card.
-      name: "title wrapping, same height",
-      layout: { middle: ["title:wrap"], keep: ["middle", "bottom"] },
-      heights: [102, 102, 102, 102, 102],
-    },
-    {
-      // On the top line hover controls narrow the title, so it reserves both lines to not jump.
-      name: "title wrapping on the top line",
-      layout: {
-        top: ["projectIcon", "title:wrap", "time"],
-        middle: [],
-        bottom: ["environment:wide", "spacer", "pullRequest", "agents"],
-        hidden: ["projectName"],
-      },
-      heights: [78, 78, 78, 78, 78],
-    },
-    {
-      // With the time hidden, a status still shows, at the end of the top line.
-      name: "time hidden",
-      layout: {
-        top: ["projectIcon", "projectName", "spacer"],
-        middle: ["title"],
-        bottom: ["branch", "spacer", "terminals", "pullRequest", "issues", "agents"],
-        hidden: ["time"],
-      },
-      heights: [82, 82, 82, 82, 82],
-    },
-    {
-      // A time that ends the top line sits in the status slot, even after agents fold into it.
-      name: "title on top, agents folding into its line",
-      layout: {
-        top: ["projectIcon", "title", "time"],
-        middle: [],
-        bottom: ["branch", "agents"],
-        hidden: ["projectName", "terminals", "pullRequest", "issues", "environment"],
-      },
-      heights: [40, 58, 58, 58, 58],
-    },
-    {
-      name: "compact forms",
-      layout: {
-        top: ["projectIcon", "projectName", "branch:compact", "spacer", "time"],
-        middle: ["title", "environment:compact"],
-        bottom: ["terminals", "pullRequest", "issues", "spacer", "agents"],
-      },
-      heights: [64, 64, 82, 64, 64],
-    },
-    {
-      name: "spacers in odd places",
-      layout: {
-        top: ["spacer", "spacer", "projectIcon", "time", "spacer"],
-        middle: ["spacer", "title", "spacer", "agents"],
-        bottom: ["spacer", "projectName", "spacer", "branch", "spacer"],
-      },
-      heights: [82, 82, 82, 82, 82],
-    },
-    {
-      name: "empty middle, title on the bottom line",
-      layout: {
-        top: ["projectIcon", "projectName", "spacer", "time"],
-        middle: [],
-        bottom: ["title", "branch", "pullRequest", "issues", "agents"],
-      },
-      heights: [62, 62, 62, 62, 62],
-    },
-    // Threads on two machines show the environment; the long thread lives on the second one.
-    {
-      name: "two environments, default layout",
-      layout: {},
-      heights: [82, 82, 82, 82, 82],
-      environments: 2,
-    },
-    {
-      name: "two environments, wide environment on the bottom line",
-      layout: {
-        top: ["projectIcon", "projectName", "spacer", "time"],
-        middle: ["title"],
-        bottom: ["environment:wide", "branch", "spacer", "pullRequest", "issues", "agents"],
-      },
-      heights: [82, 82, 82, 82, 82],
-      environments: 2,
-    },
-    {
-      name: "two environments, wide environment crowding the title's line",
-      layout: {
-        top: ["projectIcon", "title", "environment:wide", "spacer", "time"],
-        middle: [],
-        bottom: ["branch", "spacer", "pullRequest", "agents"],
-      },
-      heights: [40, 58, 58, 58, 58],
-      environments: 2,
-    },
-  ])("$name: every card fits the height it reserves", async (row) => {
-    const { layout, heights } = row;
-    const environments = "environments" in row ? row.environments : 1;
-    const scale = ("fontSize" in row ? row.fontSize : 16) / 16;
+  it.each([16, 20])("keeps cards compact at a %ipx interface font", async (fontSize) => {
+    const scale = fontSize / 16;
     await using _viewport = await useDesktopViewport();
     using stack = new DisposableStack();
     const root = document.documentElement;
@@ -1252,7 +1062,10 @@ describe("sidebar thread card layout", () => {
     stack.defer(() => style.remove());
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
-    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarRowLayout: layout });
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      sidebarRowLayout: { top: ["branch", "time", "pullRequest", "issues"], middle: ["title"] },
+    });
     const shortProject = project("web");
     const longName = "a-project-name-long-enough-to-crowd-any-line-it-is-placed-on";
     const remoteId = EnvironmentId.make("remote");
@@ -1260,12 +1073,12 @@ describe("sidebar thread card layout", () => {
     const longProject = {
       ...project("long"),
       title: longName,
-      ...(environments === 2 && { environmentId: remoteId }),
+      environmentId: remoteId,
     };
     const environmentId = shortProject.environmentId;
     vi.mocked(useEnvironmentIdentities).mockReturnValue([
       { environmentId, label: "This Mac" },
-      ...(environments === 2 ? [{ environmentId: remoteId, label: remoteLabel }] : []),
+      { environmentId: remoteId, label: remoteLabel },
     ]);
     stack.defer(() => vi.mocked(useEnvironmentIdentities).mockRestore());
     const thread = (state: (typeof states)[number]) =>
@@ -1362,53 +1175,21 @@ describe("sidebar thread card layout", () => {
     for (const state of states) {
       await expect.element(screen.getByText(thread(state).title).first()).toBeVisible();
     }
-    if (!("hidden" in layout && layout.hidden.includes("pullRequest"))) {
-      await expect.element(screen.getByRole("link", { name: /PR #4242/ })).toBeInTheDocument();
-    }
-    for (const [index, state] of states.entries()) {
+    await expect.element(screen.getByRole("link", { name: /PR #4242/ })).not.toBeInTheDocument();
+    for (const state of states) {
       const item = screen.container.querySelector<HTMLElement>(
         `[data-thread-item$="thread-${state}"]`,
       )!;
       const card = item.querySelector<HTMLElement>("[data-testid=sidebar-row-card] > div")!;
       const reserved =
         Number.parseFloat(getComputedStyle(item).containIntrinsicSize.replace("auto ", "")) / scale;
-      expect(Math.round(item.getBoundingClientRect().height / scale), state).toBe(heights[index]);
-      expect(reserved + 4, `${state} reserved`).toBe(
-        ("reserved" in row ? row.reserved : heights)[index],
-      );
+      expect(Math.round(item.getBoundingClientRect().height / scale), state).toBe(40);
+      expect(reserved + 4, `${state} reserved`).toBe(40);
       expect(overflowingParts(card), state).toEqual([]);
-      if ("top" in layout && layout.top.at(-1) === "time") {
-        const inlineTime = card.querySelector(":scope > div:first-child > .tabular-nums");
-        expect(inlineTime, `${state}: time outside the status slot`).toBeNull();
-      }
-      if (state === "working") {
-        // The status takes the time's place: on its line, or the top line when the time is hidden.
-        const timeLine =
-          (["middle", "bottom"] as const).find(
-            (line) =>
-              line in layout && (layout as Record<string, string[]>)[line]!.includes("time"),
-          ) ?? "top";
-        const walker = document.createTreeWalker(card, NodeFilter.SHOW_TEXT);
-        let working: Node | null = null;
-        while (working === null && walker.nextNode()) {
-          if (walker.currentNode.textContent === "Working") working = walker.currentNode;
-        }
-        const lines = [...card.children];
-        const statusLine = lines.findIndex((line) => line.contains(working));
-        expect(statusLine, "working: line holding the status").toBe(
-          timeLine === "top" ? 0 : timeLine === "bottom" ? lines.length - 1 : 1,
-        );
-      }
-      // The environment shows wherever the layout places it, as on main, even with one machine.
-      const resolved = resolveSidebarRowLayout(layout);
-      const placesEnvironment = (["top", "middle", "bottom"] as const).some((line) =>
-        resolved[line].some((token) => token.id === "environment"),
-      );
-      const environmentLabel = state === "long" && environments === 2 ? remoteLabel : "This Mac";
-      const showsEnvironment =
-        card.querySelector(`[aria-label="${environmentLabel}"]`) !== null ||
-        card.textContent?.includes(environmentLabel) === true;
-      expect(showsEnvironment, `${state}: environment shown`).toBe(placesEnvironment);
+      expect(card.children, `${state} lines`).toHaveLength(1);
+      expect(card.textContent).not.toContain(thread(state).branch ?? "fix/login");
+      expect(card.textContent).not.toContain(state === "long" ? remoteLabel : "This Mac");
+      if (state === "working") expect(card.textContent).toContain("Working");
       const title = screen.getByText(thread(state).title, { exact: true }).first().element();
       expect(title.getBoundingClientRect().width, state).toBeGreaterThan(0);
       // Hover swaps the status label for the row's controls.

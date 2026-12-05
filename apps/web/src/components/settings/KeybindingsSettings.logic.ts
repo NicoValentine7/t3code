@@ -18,6 +18,7 @@ import { msg, type Msg } from "gt-react";
 import { m, type MessageResolver } from "../../i18n/messages";
 import {
   formatShortcutLabel,
+  isWebKeybindingAvailable,
   shortcutConflictKey,
   shortcutForContext,
   shortcutKeyFromEvent,
@@ -466,9 +467,11 @@ export function buildKeybindingCommandOptions(
   for (const binding of keybindings) {
     commands.add(binding.command);
   }
-  return [...commands].toSorted((left, right) =>
-    compareCommands(left, right, (command) => commandLabel(command, resolve)),
-  );
+  return [...commands]
+    .filter(isWebKeybindingAvailable)
+    .toSorted((left, right) =>
+      compareCommands(left, right, (command) => commandLabel(command, resolve)),
+    );
 }
 
 const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
@@ -524,6 +527,7 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "chat.newLocal": msg("Chat: New Local"),
   "chat.newWithoutProject": msg("Chat: New Without Project"),
   "chat.find": msg("Chat: Find"),
+  "chat.openSideChat": msg("Open side chat"),
   "editor.openFavorite": msg("Editor: Open Favorite"),
   "modelPicker.toggle": msg("Model Picker: Toggle"),
   "modelPicker.previousProvider": msg("Model Picker: Previous Provider"),

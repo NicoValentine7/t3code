@@ -64,8 +64,21 @@ const decodeVcsListRefsResult = Schema.decodeUnknownSync(VcsListRefsResult);
 const layerServerConfig = ServerConfig.layerTest(process.cwd(), {
   prefix: "t3-git-vcs-driver-test-",
 });
+const layerGitConfig = Layer.effect(
+  HostProcess.Environment,
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const environment = yield* HostProcess.Environment;
+    return {
+      ...environment,
+      GIT_CONFIG_GLOBAL: yield* fileSystem.makeTempFileScoped({ prefix: "git-vcs-driver-config-" }),
+      GIT_CONFIG_NOSYSTEM: "1",
+    };
+  }),
+);
 const layerTest = GitVcsDriver.layer.pipe(
   Layer.provideMerge(layerServerConfig),
+  Layer.provideMerge(layerGitConfig),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 
@@ -192,23 +205,21 @@ it.effect("runs background Git in its own lane so user commands never queue behi
         concurrency: "unbounded",
       },
     ).pipe(Effect.provideService(GitVcsDriver.BackgroundGitWork, true), Effect.forkChild);
-    const foreground = yield* Effect.forEach(Array.from({ length: 4 }), () => run(["foreground"]), {
-      concurrency: "unbounded",
-    }).pipe(Effect.forkChild);
+    assert.deepStrictEqual(yield* Queue.takeN(starts, 2), ["background", "background"]);
+    const foregroundCount = 8;
+    const foreground = yield* Effect.forEach(
+      Array.from({ length: foregroundCount }),
+      () => run(["foreground"]),
+      { concurrency: "unbounded" },
+    ).pipe(Effect.forkChild);
 
-    yield* TestClock.adjust("2 seconds");
-    const started = yield* Queue.takeAll(starts);
-    assert.deepStrictEqual([...started].toSorted(), [
-      "background",
-      "background",
-      "foreground",
-      "foreground",
-      "foreground",
-      "foreground",
-    ]);
+    assert.deepStrictEqual(
+      yield* Queue.takeN(starts, foregroundCount),
+      Array.from({ length: foregroundCount }, () => "foreground"),
+    );
     yield* Deferred.succeed(gate, undefined);
     assert.equal((yield* Fiber.join(background)).length, 12);
-    assert.equal((yield* Fiber.join(foreground)).length, 4);
+    assert.equal((yield* Fiber.join(foreground)).length, foregroundCount);
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 

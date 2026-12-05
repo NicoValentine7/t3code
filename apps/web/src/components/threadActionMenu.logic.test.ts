@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildThreadActionMenuItems, type ThreadActionMenuState } from "./threadActionMenu.logic";
+import {
+  buildThreadActionMenuItems,
+  buildThreadCommandMenuItems,
+  type ThreadActionMenuState,
+} from "./threadActionMenu.logic";
 
 const baseState: ThreadActionMenuState = {
   canOperate: true,
@@ -26,11 +30,11 @@ const baseState: ThreadActionMenuState = {
   ],
 };
 
-describe("buildThreadActionMenuItems", () => {
+describe("buildThreadCommandMenuItems", () => {
   it.each([false, true])(
     "disables both lifecycle directions without permission (reversed: %s)",
     (reversed) => {
-      const items = buildThreadActionMenuItems({
+      const items = buildThreadCommandMenuItems({
         ...baseState,
         canOperate: false,
         isPinned: reversed,
@@ -67,27 +71,47 @@ describe("buildThreadActionMenuItems", () => {
   );
 
   it("disables archive, moving and turning into a project while the thread is running", () => {
-    const items = buildThreadActionMenuItems({
+    const items = buildThreadCommandMenuItems({
       ...baseState,
       isRunning: true,
       canTurnIntoProject: true,
-      canContinueElsewhere: true,
+      canMoveWorkspace: true,
     });
     expect(items.find((item) => item.id === "archive")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
-    expect(items.find((item) => item.id === "continue-elsewhere")?.disabled).toBe(true);
+    expect(items.find((item) => item.id === "move-workspace")?.disabled).toBe(true);
   });
 
   it.each([
     ["while the thread is running", { isRunning: true }],
     ["before any run has completed", { hasCompletedRun: false }],
   ])("omits mark unread %s", (_, overrides) => {
-    const items = buildThreadActionMenuItems({ ...baseState, ...overrides });
+    const items = buildThreadCommandMenuItems({ ...baseState, ...overrides });
     expect(items.map((item) => item.id)).not.toContain("mark-unread");
   });
 
   it("disables only rename where no inline title editor exists", () => {
-    const items = buildThreadActionMenuItems({ ...baseState, canRename: false });
+    const items = buildThreadCommandMenuItems({ ...baseState, canRename: false });
     expect(items.filter((item) => item.disabled).map((item) => item.id)).toEqual(["rename"]);
+  });
+});
+
+describe("thread context menu", () => {
+  it("offers only rename, archive and delete", () => {
+    expect(buildThreadActionMenuItems(baseState).map((item) => item.id)).toEqual([
+      "rename",
+      "archive",
+      "delete",
+    ]);
+    expect(
+      buildThreadActionMenuItems({ ...baseState, canOperate: false }).every(
+        (item) => item.disabled,
+      ),
+    ).toBe(true);
+    expect(
+      buildThreadActionMenuItems({ ...baseState, isRunning: true }).find(
+        (item) => item.id === "archive",
+      )?.disabled,
+    ).toBe(true);
   });
 });

@@ -21,10 +21,6 @@ export const canMoveThreadsAtom = Atom.family((environmentId: EnvironmentId) =>
   ).pipe(Atom.withLabel(`thread-handoff:available:${environmentId}`)),
 );
 
-export function readCanMoveThreads(environmentId: EnvironmentId): boolean {
-  return appAtomRegistry.get(canMoveThreadsAtom(environmentId));
-}
-
 /**
  * Which thread has the "Continue on another machine" dialog open. The thread menu and the
  * command palette both close as their command runs, so the root renders the dialog once.
@@ -44,9 +40,3 @@ registerThreadOverlay((threadKey) => {
 export function openThreadHandoffDialog(threadRef: ScopedThreadRef): void {
   appAtomRegistry.set(threadHandoffDialogThreadAtom, threadRef);
 }
-
-/** Failed moves whose notice the user closed. The thread keeps the failure until it moves again. */
-export const dismissedThreadHandoffsAtom = Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(
-  Atom.keepAlive,
-  Atom.withLabel("thread-handoff:dismissed"),
-);

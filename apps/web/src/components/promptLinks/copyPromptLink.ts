@@ -1,4 +1,3 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   isAttachmentOnlyBootstrapPrompt,
@@ -18,13 +17,8 @@ import {
 } from "@t3tools/shared/promptLinks";
 
 import { type ComposerThreadTarget, useComposerDraftStore } from "~/composerDraftStore";
-import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { configuredHostedAppUrl } from "~/hostedPairing";
 import { draftModelSelectionApplies } from "~/lib/chatThreadActions";
-
-import { stackedThreadToast, toastManager } from "../ui/toast";
-import { msg } from "gt-react";
-import { m } from "~/i18n/messages";
 
 /** A shareable link to a prompt on the hosted app, or null when the prompt cannot fit in one. */
 export function promptLinkFor(
@@ -41,7 +35,7 @@ export function promptLinkFor(
   return buildNewThreadLink({ prompt: trimmed, ...context, origin: configuredHostedAppUrl() });
 }
 
-export function promptLinkRepositoryOf(
+function promptLinkRepositoryOf(
   project: Pick<EnvironmentProject, "repositoryIdentity"> | undefined,
 ): PromptLinkRepository | null {
   const identity = project?.repositoryIdentity;
@@ -78,18 +72,4 @@ export function composerPromptLink(input: {
     provider,
     model: provider === null ? null : (selection?.model ?? null),
   });
-}
-
-export async function copyPromptLink(link: string): Promise<void> {
-  try {
-    await writeTextToClipboard(link);
-  } catch (error) {
-    toastManager.add(
-      stackedThreadToast({
-        type: "error",
-        title: m(msg("Could not copy the prompt link")),
-        description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
-      }),
-    );
-  }
 }

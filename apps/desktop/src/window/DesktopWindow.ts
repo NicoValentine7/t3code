@@ -884,7 +884,7 @@ export const make = Effect.gen(function* () {
       runFork(zoomWindow(window, direction));
     });
 
-    // The renderer titles the window after the open thread; only a blank title
+    // The renderer can include thread context for screen readers; only a blank title
     // falls back to the app name.
     window.on("page-title-updated", (event, title) => {
       if (title.trim() !== "") return;

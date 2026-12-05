@@ -8,7 +8,7 @@ import {
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { describe, expect, it } from "vite-plus/test";
 
-import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
+import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
 import {
   assistantCitationFromLocation,
   assistantCitationNavigation,
@@ -71,7 +71,7 @@ describe("assistant citation navigation", () => {
     expect(assistantCitationFromLocation(router.state.location.href)).toEqual(citation);
   });
 
-  it("opens a side chat citation as a tab of its parent thread", async () => {
+  it("opens a side chat citation in a floating window over its parent thread", async () => {
     resetRightPanels();
     const router = createCitationRouter("/environment-one/thread-parent");
     await router.navigate(assistantCitationNavigation(sideChatCitation, sideChatShell));
@@ -81,7 +81,7 @@ describe("assistant citation navigation", () => {
     expectSideChatRevealedOnParent(router);
   });
 
-  it("opens the side chat tab when arriving on the parent with its citation", async () => {
+  it("opens the floating side chat when arriving on the parent with its citation", async () => {
     resetRightPanels();
     const linked = createCitationRouter("/environment-one/thread-parent");
     await linked.navigate(assistantCitationNavigation(sideChatCitation, sideChatShell));
@@ -170,10 +170,10 @@ function revealAtRoute(
 function expectSideChatRevealedOnParent(router: ReturnType<typeof createCitationRouter>) {
   expect(router.state.location.pathname).toBe("/environment-one/thread-parent");
   expect(assistantCitationFromLocation(router.state.location.href)).toEqual(sideChatCitation);
-  expect(
-    selectActiveRightPanelSurface(
-      useRightPanelStore.getState().byThreadKey,
-      scopeThreadRef(citation.environmentId, parentThreadId),
-    ),
-  ).toMatchObject({ kind: "thread", threadId: sideChatCitation.threadId });
+  const panel = selectThreadRightPanelState(
+    useRightPanelStore.getState().byThreadKey,
+    scopeThreadRef(citation.environmentId, parentThreadId),
+  );
+  expect(panel.isOpen).toBe(false);
+  expect(panel.floatingSideChats?.expandedId).toBe(`thread:${sideChatCitation.threadId}`);
 }

@@ -80,9 +80,7 @@ export function createScratchProjectActions(input: {
         .projects()
         .find(
           (project) =>
-            project.environmentId === environmentId &&
-            project.deletedAt === null &&
-            isScratchProject(project, scratchRoot),
+            project.environmentId === environmentId && isScratchProject(project, scratchRoot),
         );
       if (existing !== undefined) return existing;
     }

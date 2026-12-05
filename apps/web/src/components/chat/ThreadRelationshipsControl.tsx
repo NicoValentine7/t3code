@@ -92,6 +92,8 @@ import { ThreadLineageWorkflowRow } from "./ThreadLineageWorkflowRow";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { openSideThread, resolveThreadOpenRoute } from "../../lib/sideChatPane";
 
+import { Button } from "../ui/button";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -541,6 +543,7 @@ export function ThreadRelationshipsPanel(props: {
   readonly threadId: ThreadId;
   readonly showLineage: boolean;
   readonly showSideChats: boolean;
+  readonly compact?: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -552,7 +555,9 @@ export function ThreadRelationshipsPanel(props: {
   const hiddenKeys = useHiddenThreadKeys();
   const hidingAnywhere = useAnyEnvironmentHiding();
   const allProjects = useProjects();
-  const archived = useArchivedThreadSnapshots([props.environmentId]);
+  const [popoverOpen, setPopoverOpen] = useState(false);
+  const showRows = !props.compact || popoverOpen;
+  const archived = useArchivedThreadSnapshots(showRows ? [props.environmentId] : []);
   const archivedShells = archived.snapshots.find(
     (entry) => entry.environmentId === props.environmentId,
   )?.snapshot.threads;
@@ -671,7 +676,7 @@ export function ThreadRelationshipsPanel(props: {
     )
     .map(({ threadId }) => threadId);
   const threadTitles = useEnvironmentQuery(
-    unlistedThreadIds.length === 0
+    !showRows || unlistedThreadIds.length === 0
       ? null
       : orchestrationEnvironment.threadTitles({
           environmentId: props.environmentId,
@@ -714,7 +719,8 @@ export function ThreadRelationshipsPanel(props: {
   // Idle children are omitted from the shell. Load the family once an omitted child row is visible
   // (typically when Previous agents is expanded).
   const family = useEnvironmentQuery(
-    props.showLineage &&
+    showRows &&
+      props.showLineage &&
       (hasOmittedAppOwnedChild(active) || (previousExpanded && hasOmittedAppOwnedChild(previous)))
       ? orchestrationEnvironment.threadFamily({
           environmentId: props.environmentId,
@@ -753,11 +759,14 @@ export function ThreadRelationshipsPanel(props: {
     },
   ];
   const runningCount =
-    (projection?.subagents.filter(
-      (agent) => agent.childThreadId === null && agent.status === "running",
-    ).length ?? 0) +
+    projected.filter(
+      (agent) =>
+        agent.childThreadId === null &&
+        agent.remoteChild === undefined &&
+        agent.status === "running",
+    ).length +
     active.filter(({ edge }) => edge.status === "running").length +
-    reopened.size;
+    remoteActive.filter(({ remote }) => remote.status === "running").length;
 
   // A linked environment's agent may have delegated this thread from there.
   const delegatedFrom = currentThread?.delegatedFrom;
@@ -776,9 +785,11 @@ export function ThreadRelationshipsPanel(props: {
   const sideChatsVisible = props.showSideChats && sideChats.length > 0;
   const runningSideChats = sideChats.filter(({ edge }) => edge.status === "running").length;
 
-  if (!lineageVisible && !sideChatsVisible) {
+  if (props.compact && runningCount === 0) {
+    if (popoverOpen) setPopoverOpen(false);
     return null;
   }
+  if (!lineageVisible && !sideChatsVisible) return null;
 
   // Idle children can be omitted from the shell; opening one loads its own detail.
   const openThread = (threadId: ThreadId) => {
@@ -794,10 +805,15 @@ export function ThreadRelationshipsPanel(props: {
   };
 
   // A subagent or side chat of this thread opens beside it or in its place, as the click asks.
-  const openSideThreadRow = (threadId: ThreadId, intent: SideThreadOpenIntent) => {
+  const openSideThreadRow = (
+    threadId: ThreadId,
+    intent: SideThreadOpenIntent,
+    sideChat = false,
+  ) => {
     openSideThread({
       threadRef: scopeThreadRef(props.environmentId, threadId),
       panelRef: ref,
+      sideChat,
       intent,
       navigate: (threadRef) =>
         void navigate({
@@ -957,7 +973,7 @@ export function ThreadRelationshipsPanel(props: {
     const hint = relationshipHint(edge, props.threadId, isSideChat, m);
     const openProps =
       isSideChat || (isSubagent && !isParent)
-        ? trigger((intent) => openSideThreadRow(threadId, intent))
+        ? trigger((intent) => openSideThreadRow(threadId, intent, isSideChat))
         : { onClick: () => openThread(threadId) };
     const RelationshipPopup = agent ? ThreadHoverCardPopup : TooltipPopup;
     const relationshipTooltip = agent ? (
@@ -1148,7 +1164,7 @@ export function ThreadRelationshipsPanel(props: {
     );
   };
 
-  return (
+  const content = (
     <TooltipProvider>
       {lineageVisible ? (
         <ThreadDetailsSection
@@ -1254,5 +1270,22 @@ export function ThreadRelationshipsPanel(props: {
         </ThreadDetailsSection>
       ) : null}
     </TooltipProvider>
+  );
+  if (!props.compact) return content;
+  return (
+    <div className="shrink-0 [-webkit-app-region:no-drag]">
+      <Popover open={popoverOpen} onOpenChange={setPopoverOpen}>
+        <PopoverTrigger
+          render={<Button size="xs" variant="ghost-muted" />}
+          aria-label={gt`Lineage · ${{ runningCount }} running`}
+        >
+          <BotIcon />
+          {runningCount}
+        </PopoverTrigger>
+        <PopoverPopup align="end" width="md" padding="compact" variant="panel">
+          {content}
+        </PopoverPopup>
+      </Popover>
+    </div>
   );
 }

@@ -71,7 +71,6 @@ import {
   isTerminalCycleShortcut,
   isTerminalSplitShortcut,
   isTerminalSplitVerticalShortcut,
-  isTerminalToggleShortcut,
   isThreadNavigationShortcut,
   terminalDeleteShortcutData,
   terminalNavigationShortcutData,
@@ -1115,7 +1114,6 @@ function TerminalSessionViewport({
           return false;
         }
         if (
-          isTerminalToggleShortcut(event, currentKeybindings, options) ||
           isTerminalSplitShortcut(event, currentKeybindings, options) ||
           isTerminalSplitVerticalShortcut(event, currentKeybindings, options) ||
           isTerminalNewShortcut(event, currentKeybindings, options) ||

@@ -21,19 +21,7 @@ export function WorkLogBlock({
   continues?: boolean | undefined;
   children: ReactNode;
 }) {
-  return (
-    <div
-      className={
-        continues || layout === "group-header"
-          ? "pb-0"
-          : layout === "group-content"
-            ? "pb-1"
-            : "pb-2"
-      }
-    >
-      {children}
-    </div>
-  );
+  return <div className={continues || layout === "group-header" ? "pb-0" : "pb-1"}>{children}</div>;
 }
 
 export function WorkLogList({ children }: { children: ReactNode }) {

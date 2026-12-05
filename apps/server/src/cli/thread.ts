@@ -1,5 +1,6 @@
 import {
   NonNegativeInt,
+  OrchestratorMcpClientRequestId,
   OrchestratorMcpFailure,
   OrchestratorMcpThreadListResult,
   OrchestratorMcpThreadReadResult,
@@ -275,6 +276,7 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
         // the project's default mode, never at this ceiling by default.
         access: "full-access",
         peerLink: false,
+        localCli: true,
         client: { deviceType: "bot" },
       }),
       (session) =>
@@ -919,6 +921,11 @@ const waitFlag = Flag.Boolean("wait").pipe(
   ),
   Flag.withDefault(false),
 );
+const clientRequestIdFlag = Flag.String("client-request-id").pipe(
+  Flag.withSchema(OrchestratorMcpClientRequestId),
+  Flag.withDescription("Reuse the same ID to retry this request after a lost reply."),
+  Flag.optional,
+);
 const outputSchemaFlag = Flag.String("output-schema").pipe(
   Flag.withDescription(
     "File holding a JSON Schema. The agent must return data matching it; --wait --json prints it as `output`.",
@@ -1030,6 +1037,7 @@ const threadStartCommand = Command.make("start", {
     Flag.withDescription("Branch name for the new worktree."),
     Flag.optional,
   ),
+  clientRequestId: clientRequestIdFlag,
   outputSchema: outputSchemaFlag,
   wait: waitFlag,
   json: jsonFlag,
@@ -1055,6 +1063,9 @@ const threadStartCommand = Command.make("start", {
               title,
               ...(flags.generateTitle ? { generateTitle: true } : {}),
               message,
+              ...(Option.isSome(flags.clientRequestId)
+                ? { clientRequestId: flags.clientRequestId.value }
+                : {}),
               ...output,
               ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
               ...(modelSelection === undefined ? {} : { modelSelection }),
@@ -1081,6 +1092,7 @@ const threadSendCommand = Command.make("send", {
   ...projectLocationFlags,
   thread: threadArgument,
   message: messageArgument,
+  clientRequestId: clientRequestIdFlag,
   outputSchema: outputSchemaFlag,
   wait: waitFlag,
   json: jsonFlag,
@@ -1100,7 +1112,15 @@ const threadSendCommand = Command.make("send", {
           const followWakes = flags.wait ? yield* threadIsIdle(tools, threadId) : false;
           const sent = yield* tools.call(
             "t3_thread_send",
-            { threadId, message, mode: "queue", ...output },
+            {
+              threadId,
+              message,
+              mode: "queue",
+              ...(Option.isSome(flags.clientRequestId)
+                ? { clientRequestId: flags.clientRequestId.value }
+                : {}),
+              ...output,
+            },
             OrchestratorMcpThreadSendResult,
           );
           if (flags.wait) {

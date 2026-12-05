@@ -1777,6 +1777,12 @@ export function createServerEnvironmentAtoms<R, E>(
     // long enough that switching windows or re-rendering does not rescan. With
     // nothing to show yet, the server's last scan answers first, then a plain
     // read, then a read that waits for slow sources.
+    routingAudit: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:routing-audit",
+      tag: WS_METHODS.serverGetRoutingAudit,
+      staleTimeMs: 10_000,
+      refreshIntervalMs: 60_000,
+    }),
     usageSummary: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:usage-summary",
       tag: WS_METHODS.serverGetUsageSummary,

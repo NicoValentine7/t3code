@@ -22,6 +22,7 @@ const state = vi.hoisted(() => ({
   }[],
   providers: new Map<EnvironmentId, ReadonlyArray<ServerProvider>>(),
   requests: [] as EnvironmentId[],
+  updateBarrier: null as Promise<void> | null,
   checks: [] as { environmentId: EnvironmentId; input: unknown }[],
   checkResult: null as AsyncResult.AsyncResult<unknown, unknown> | null,
   sessions: new Map<EnvironmentId, Atom.Writable<AsyncResult.AsyncResult<AuthSessionState>>>(),
@@ -51,6 +52,11 @@ vi.mock(import("~/state/use-atom-command"), () => ({
     async ({ environmentId, input }: { environmentId: EnvironmentId; input: unknown }) => {
       if (command !== "refresh") {
         state.requests.push(environmentId);
+        const barrier = state.updateBarrier;
+        if (barrier !== null) {
+          await barrier;
+          return AsyncResult.failure(Cause.fail(new Error("installer failed")));
+        }
         return AsyncResult.success(undefined);
       }
       state.checks.push({ environmentId, input });
@@ -60,7 +66,11 @@ vi.mock(import("~/state/use-atom-command"), () => ({
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { toastManager } from "./ui/toast";
-import { useCheckProviderUpdates, useProviderUpdates } from "./ProviderUpdatesAction";
+import {
+  ProviderAutoUpdates,
+  useCheckProviderUpdates,
+  useProviderUpdates,
+} from "./ProviderUpdatesAction";
 
 const provider: ServerProvider = {
   instanceId: ProviderInstanceId.make("codex"),
@@ -110,6 +120,7 @@ function setup() {
     state.environments.map(({ environmentId }) => [environmentId, [provider]]),
   );
   state.requests = [];
+  state.updateBarrier = null;
   state.checks = [];
   state.checkResult = null;
   const sessions = new Map<EnvironmentId, Atom.Writable<AsyncResult.AsyncResult<AuthSessionState>>>(
@@ -186,4 +197,38 @@ it("provider updates and checks exclude connections without a confirmed manageme
     await updates.updateAll({ quiet: true });
   });
   expect(state.requests).toEqual([]);
+});
+
+it("automatically updates a connected provider once while pending and after failure, without a toast", async () => {
+  setup();
+  const barrier = Promise.withResolvers<void>();
+  state.updateBarrier = barrier.promise;
+  const writableId = state.environments[1]!.environmentId;
+  const view = () => (
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <ProviderAutoUpdates />
+    </RegistryContext.Provider>
+  );
+  using toast = vi.spyOn(toastManager, "add");
+  await using screen = await render(view());
+  expect(state.requests).toEqual([writableId]);
+
+  state.providers = new Map(state.providers);
+  await screen.rerender(view());
+  expect(state.requests).toEqual([writableId]);
+
+  await act(() => barrier.resolve());
+  state.providers = new Map(state.providers);
+  await screen.rerender(view());
+  expect(state.requests).toEqual([writableId]);
+
+  state.providers = new Map(state.providers).set(writableId, [
+    {
+      ...provider,
+      versionAdvisory: { ...provider.versionAdvisory!, latestVersion: "1.2.0" },
+    },
+  ]);
+  await screen.rerender(view());
+  expect(state.requests).toEqual([writableId, writableId]);
+  expect(toast).not.toHaveBeenCalled();
 });

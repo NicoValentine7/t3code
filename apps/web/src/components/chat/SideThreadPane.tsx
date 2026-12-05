@@ -1,6 +1,7 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
+import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import {
   isAtomCommandInterrupted,
   settlePromise,
@@ -9,7 +10,7 @@ import {
 import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import { T, useGT } from "gt-react";
-import { Trash2Icon, XIcon } from "lucide-react";
+import { ExternalLinkIcon, MinusIcon, Trash2Icon, XIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { useComposerDraftStore } from "../../composerDraftStore";
@@ -52,6 +53,8 @@ export default function SideThreadPane(props: {
   readonly surface: ThreadSurface;
   readonly parentPanel: SideChatParentPanel;
   readonly onClose: () => void;
+  readonly onMinimize?: () => void;
+  readonly onPromote?: (() => void) | undefined;
 }) {
   const { parentRef, surface } = props;
   const { threadId } = surface;
@@ -90,7 +93,13 @@ export default function SideThreadPane(props: {
   const thread = shell ?? projection?.thread ?? null;
   // A tab opens for side chats and subagents only, so an unloaded one is still one of them.
   const kind = sideThreadKindOf(thread) ?? "subagent";
-  const isSideChat = kind === "side-chat";
+  const isSideChat = kind === "side-chat" || surface.floating === true;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- upgrades a saved split tab once its thread type is known
+  useEffect(() => {
+    if (kind === "side-chat" && !surface.floating) {
+      useRightPanelStore.getState().openFloatingSideChat(parentRef, threadId);
+    }
+  }, [kind, surface.floating, parentRef, threadId]);
   const canOperate = useEnvironmentScope(parentRef.environmentId, AuthOrchestrationOperateScope);
   const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
   const confirmThreadDelete = useClientSettings((settings) => settings.confirmThreadDelete);
@@ -159,7 +168,13 @@ export default function SideThreadPane(props: {
     >
       {isSideChat ? (
         <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border pr-1 pl-3">
-          <h2 className="min-w-0 flex-1 truncate text-xs font-medium">{title}</h2>
+          <div
+            data-side-chat-drag-handle={surface.floating || undefined}
+            className="flex h-full min-w-0 flex-1 items-center gap-1.5 data-[side-chat-drag-handle]:cursor-grab data-[side-chat-drag-handle]:touch-none data-[side-chat-drag-handle]:select-none"
+          >
+            <SideChatRunningDot running={shell !== null && threadRuntimeIsActive(shell.runtime)} />
+            <h2 className="min-w-0 truncate text-xs font-medium">{title}</h2>
+          </div>
           <SharedTooltipTrigger
             render={
               <Button
@@ -187,6 +202,26 @@ export default function SideThreadPane(props: {
           >
             <Trash2Icon />
           </Button>
+          {props.onPromote && (
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label={gt`Move to main chats`}
+              onClick={props.onPromote}
+            >
+              <ExternalLinkIcon />
+            </Button>
+          )}
+          {props.onMinimize && (
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label={gt`Minimize side chat`}
+              onClick={props.onMinimize}
+            >
+              <MinusIcon />
+            </Button>
+          )}
           <Button
             variant="ghost"
             size="icon-xs"
@@ -219,4 +254,15 @@ export default function SideThreadPane(props: {
       )}
     </div>
   );
+}
+
+export function SideChatRunningDot({ running }: { readonly running: boolean }) {
+  const gt = useGT();
+  return running ? (
+    <span
+      role="img"
+      aria-label={gt`Running`}
+      className="size-1.5 shrink-0 rounded-full bg-success"
+    />
+  ) : null;
 }

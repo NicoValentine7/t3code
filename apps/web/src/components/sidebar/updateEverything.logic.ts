@@ -501,20 +501,6 @@ export interface UpdateEverythingRun {
   readonly machines: ReadonlyArray<UpdateRunMachine>;
 }
 
-export function resolveUpdateRunMachineStatus(
-  machine: UpdateRunMachine,
-  phase: UpdateEverythingRun["phase"],
-  serverState: ServerUpdateState,
-): UpdateRunMachineStatus {
-  if (machine.result !== null) return machine.result;
-  if (machine.handedOffVersion !== null) return "restarting";
-  if (phase === "providers" && machine.updatesProviders) return "providers";
-  if (machine.server !== null && serverState.status === "running") {
-    return serverState.stage === "resuming" ? "restarting" : "downloading";
-  }
-  return "waiting";
-}
-
 /** "current": the server already runs the target, so retrying it only settles the row. */
 export type RestoredRetry = ServerUpdateTarget | "current";
 
@@ -553,7 +539,7 @@ export function closeFinishedUpdateRun(run: UpdateEverythingRun): UpdateEverythi
 
 const UPDATE_SLOW_AFTER_MS = 3 * 60 * 1000;
 
-export function formatUpdateElapsed(ms: number, resolve: MessageResolver = m): string {
+function formatUpdateElapsed(ms: number, resolve: MessageResolver = m): string {
   const minutes = Math.floor(ms / 60_000);
   if (minutes < 1) return resolve(msg("<1m"));
   if (minutes < 60) return resolve(msg`${{ minutes }}m`);
@@ -662,7 +648,7 @@ export function describeUpdateCapsule(
 }
 
 /** `msg()` strings: resolve them with `m` or `useMessages()` where they show. */
-export const RUN_STATUS_LABELS: Record<UpdateRunMachineStatus, string> = {
+const RUN_STATUS_LABELS: Record<UpdateRunMachineStatus, string> = {
   providers: msg("updating providers"),
   waiting: msg("waiting"),
   downloading: msg("downloading"),

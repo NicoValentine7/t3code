@@ -12,6 +12,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   RunId,
+  type ServerProvider,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -116,6 +117,29 @@ const layerLaunches = Layer.effect(
   }),
 );
 
+const provider: ServerProvider = {
+  instanceId,
+  driver: ProviderDriverKind.make("codex"),
+  enabled: true,
+  installed: true,
+  status: "ready",
+  auth: { status: "authenticated" },
+  checkedAt: "2026-12-05T00:00:00.000Z",
+  version: "test",
+  models: ["gpt-5", "gpt-6.2-astra", "gpt-6.2-sol"].map((slug) => ({
+    slug,
+    name: slug,
+    isCustom: false,
+    capabilities: null,
+  })),
+  slashCommands: [],
+  skills: [],
+  usageLimits: {
+    checkedAt: "2026-12-05T00:00:00.000Z",
+    windows: [{ id: "primary", label: "Weekly", kind: "weekly", usedPercent: 88 }],
+  },
+};
+
 const layerTools = Layer.mergeAll(
   McpHttpServer.layerOrchestratorToolkit,
   McpHttpServer.layerThreadToolkit,
@@ -126,11 +150,11 @@ const layerTools = Layer.mergeAll(
   Layer.provide(layerLaunches),
   Layer.provide(NodeCrypto.layer),
   Layer.provide(
-    Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+    Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([provider]) }),
   ),
   Layer.provide(
     Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
-      list: () => Effect.succeed([]),
+      list: () => Effect.succeed([instanceId]),
     }),
   ),
   Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
@@ -359,6 +383,35 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
       assert.deepEqual((yield* projections.getThreadShell(task))?.delegatedFrom, delegatedFrom);
       const claimed = yield* launch(claudeCode, "Claims a parent", { delegatedFrom });
       assert.equal((yield* projections.getThreadShell(claimed))?.delegatedFrom, undefined);
+    }),
+  );
+
+  it.effect("routes a linked delegation using the receiving environment's quota", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const modelSelection = {
+        instanceId,
+        model: "gpt-6.2-astra",
+        options: [{ id: "reasoningEffort", value: "xhigh" }],
+      };
+      const delegated = yield* launch(laptop, "Delegated", {
+        modelSelection,
+        delegatedFrom: {
+          environmentId: "environment-laptop",
+          threadId: "thread:laptop-parent",
+          title: "Laptop parent",
+        },
+      });
+      assert.deepEqual((yield* projections.getThreadShell(delegated))?.modelSelection, {
+        instanceId,
+        model: "gpt-6.2-sol",
+        options: [{ id: "reasoningEffort", value: "high" }],
+      });
+      const ordinary = yield* launch(laptop, "Ordinary launch", { modelSelection });
+      assert.deepEqual(
+        (yield* projections.getThreadShell(ordinary))?.modelSelection,
+        modelSelection,
+      );
     }),
   );
 

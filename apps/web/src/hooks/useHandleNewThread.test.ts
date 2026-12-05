@@ -1,8 +1,15 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import type { EnvironmentId, ProjectId, RuntimeMode } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  ModelSelection,
+  ProjectId,
+  RuntimeMode,
+  ServerProvider,
+} from "@t3tools/contracts";
 
 const testState = vi.hoisted(() => {
   type ProjectFile = { readonly defaultThreadEnvMode?: "local" | "worktree" } | null;
+  let providers: readonly ServerProvider[] = [];
   let completeProjectFileRead: (value: ProjectFile) => void = () => undefined;
   let projectFileRead = Promise.resolve<ProjectFile>(null);
   let draftSession = {
@@ -17,7 +24,7 @@ const testState = vi.hoisted(() => {
   let targetSettings = {
     defaultThreadEnvMode: "local" as "local" | "worktree" | null,
     newWorktreesStartFromOrigin: false,
-    defaultModelSelection: null,
+    defaultModelSelection: null as ModelSelection | null,
     defaultRuntimeMode: "full-access" as RuntimeMode,
   };
   let storedDraft: {
@@ -40,6 +47,7 @@ const testState = vi.hoisted(() => {
     }),
   };
   const draftStore = {
+    stickyActiveProvider: null as ModelSelection["instanceId"] | null,
     getComposerDraft: vi.fn((draftId: string) => ({ draftId })),
     getDraftSessionByLogicalProjectKey: vi.fn(() => storedDraft),
     getDraftSession: vi.fn(() =>
@@ -77,6 +85,15 @@ const testState = vi.hoisted(() => {
       draftSession = { ...draftSession, environmentId: "environment-primary" };
     },
     draftStore,
+    get providers() {
+      return providers;
+    },
+    setProviders(value: readonly ServerProvider[]) {
+      providers = value;
+    },
+    setDefaultModel(value: ModelSelection) {
+      targetSettings.defaultModelSelection = value;
+    },
     get projectFileRead() {
       return projectFileRead;
     },
@@ -103,6 +120,9 @@ const testState = vi.hoisted(() => {
       },
     ) {
       storedDraft = nextStoredDraft;
+      providers = [];
+      draftStore.stickyActiveProvider = null;
+      draftStore.setModelSelection.mockClear();
       openDraftRoute = null;
       draftSession = {
         environmentId: "environment-ssh",
@@ -143,7 +163,7 @@ const testServerConfigs = () =>
         },
       },
     ],
-    ["environment-ssh", { settings: testState.targetSettings }],
+    ["environment-ssh", { settings: testState.targetSettings, providers: testState.providers }],
   ]);
 
 vi.mock("../rpc/atomRegistry", () => ({
@@ -167,7 +187,9 @@ vi.mock("@t3tools/client-runtime/environment", () => ({
   scopeProjectRef: (environmentId: string, projectId: string) => ({ environmentId, projectId }),
   scopeThreadRef: (environmentId: string, threadId: string) => ({ environmentId, threadId }),
 }));
-vi.mock("@t3tools/contracts", () => ({
+vi.mock("@t3tools/contracts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@t3tools/contracts")>()),
+  resolveProjectProviderInstanceEnabled: () => true,
   DEFAULT_RUNTIME_MODE: "default",
   DEFAULT_SERVER_SETTINGS: {},
 }));
@@ -215,12 +237,9 @@ vi.mock("../composerDraftStore", () => {
     useComposerDraftStore,
   };
 });
-vi.mock("../lib/chatThreadActions", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../lib/chatThreadActions")>()),
-  hasExplicitComposerModelSelection: () => false,
-  resolveNewThreadModelSelectionOverride: () => null,
+vi.mock("../providerInstances", () => ({
+  resolveProjectDefaultProviderModelSelection: () => null,
 }));
-vi.mock("../providerInstances", () => ({ resolveDefaultProviderModelSelection: () => null }));
 vi.mock("../lib/t3ProjectFileDefaults", () => ({
   readT3ProjectFile: () => testState.projectFileRead,
   peekT3ProjectFile: () => undefined,
@@ -268,6 +287,7 @@ vi.mock("../uiStateStore", () => ({
 }));
 vi.mock("./useSettings", () => ({ getClientSettings: () => ({}) }));
 
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 import { readPendingWorkspaceDefault } from "../lib/draftWorkspaceDefaults";
 import { resolveDefaultProjectRef, useNewThreadHandler } from "./useHandleNewThread";
 
@@ -448,5 +468,70 @@ describe("default project selection", () => {
         "last-used:project",
       ),
     ).toEqual({ environmentId: "first", projectId: "project" });
+  });
+});
+
+describe("draft quota routing", () => {
+  const project = {
+    environmentId: "environment-ssh" as EnvironmentId,
+    projectId: "project-remote" as ProjectId,
+  };
+  const instanceId = ProviderInstanceId.make("antigravity");
+  const checkedAt = "2026-12-05T00:00:00.000Z";
+  const providers: ServerProvider[] = [
+    {
+      instanceId,
+      driver: ProviderDriverKind.make("antigravity"),
+      enabled: true,
+      installed: true,
+      status: "ready",
+      auth: { status: "authenticated" },
+      version: "test",
+      checkedAt,
+      models: ["gemini-4-neon", "gemini-4-carbon"].map((slug) => ({
+        slug,
+        name: slug,
+        isCustom: false,
+        capabilities: null,
+      })),
+      slashCommands: [],
+      skills: [],
+      usageLimits: {
+        checkedAt,
+        windows: [
+          { id: "gemini-weekly", label: "Neon", kind: "weekly", usedPercent: 85 },
+          { id: "gemini-carbon-weekly", label: "Carbon", kind: "weekly", usedPercent: 30 },
+        ],
+      },
+    },
+  ];
+
+  it("seeds entry selection from the target environment's latest quotas", async () => {
+    testState.reset(null);
+    testState.setProviders(providers);
+    const opened = await useNewThreadHandler()(project);
+    expect(testState.draftStore.setModelSelection).toHaveBeenCalledWith(
+      opened?.draftId,
+      { instanceId, model: "gemini-4-carbon" },
+      { replaceOptions: true },
+    );
+  });
+
+  it("honors a configured default and leaves a manual sticky pick in charge", async () => {
+    testState.reset(null);
+    testState.setProviders(providers);
+    const pin = { instanceId, model: "gemini-4-neon" };
+    testState.setDefaultModel(pin);
+    const configured = await useNewThreadHandler()(project);
+    expect(testState.draftStore.setModelSelection).toHaveBeenCalledWith(configured?.draftId, pin, {
+      replaceOptions: true,
+    });
+
+    testState.reset(null);
+    testState.setProviders(providers);
+    testState.draftStore.stickyActiveProvider = instanceId;
+    const manual = await useNewThreadHandler()(project);
+    expect(testState.draftStore.applyStickyState).toHaveBeenCalledWith(manual?.draftId);
+    expect(testState.draftStore.setModelSelection).not.toHaveBeenCalled();
   });
 });

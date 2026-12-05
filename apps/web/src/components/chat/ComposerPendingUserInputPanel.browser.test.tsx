@@ -36,7 +36,6 @@ function panel(onToggleOption: (questionId: string, optionValue: string) => void
       answers={{}}
       questionIndex={0}
       onToggleOption={onToggleOption}
-      onAdvance={vi.fn()}
       onDismiss={vi.fn()}
     />
   );
@@ -175,4 +174,40 @@ it("holding a digit key toggles its option once", async () => {
 
   expect(onToggleOption.mock.calls).toEqual([["question", "Incremental"]]);
   expect(consumed).toEqual([true, true, true]);
+});
+
+it("shows checked options alongside a custom answer for a single-select prompt", async () => {
+  const onToggleOption = vi.fn();
+  const question = {
+    ...prompt.questions[0]!,
+    multiSelect: false,
+    options: [
+      { label: "Incremental", description: "One module at a time" },
+      { label: "Parallel", description: "Independent modules together" },
+    ],
+  };
+  await using screen = await render(
+    <ComposerPendingUserInputPanel
+      pendingUserInputs={[{ ...prompt, questions: [question] }]}
+      cwd={undefined}
+      threadRef={threadRef}
+      respondingRequestIds={[]}
+      answers={{
+        question: {
+          customAnswer: "Protect the production deployment",
+          selectedOptionValues: ["Incremental", "Parallel"],
+        },
+      }}
+      questionIndex={0}
+      onToggleOption={onToggleOption}
+      onDismiss={vi.fn()}
+    />,
+  );
+
+  const first = screen.getByRole("button", { name: /Incremental/ });
+  const second = screen.getByRole("button", { name: /Parallel/ });
+  await expect.element(first).toHaveAttribute("aria-pressed", "true");
+  await expect.element(second).toHaveAttribute("aria-pressed", "true");
+  await userEvent.click(first);
+  expect(onToggleOption).toHaveBeenCalledWith("question", "Incremental");
 });

@@ -906,15 +906,29 @@ it("updates the lineage row icon, badge, and hover card when a delegated child s
 
   state.projection = completedOnClaude;
   state.relatedShells = [switchedChildShell("running")];
-  const panel = () => (
+  const panel = (compact = false) => (
     <ThreadRelationshipsPanel
       environmentId={environmentId}
       threadId={projection.thread.id}
       showLineage
+      compact={compact}
       showSideChats={false}
     />
   );
   await using screen = await render(panel());
+
+  await screen.rerender(panel(true));
+  const badge = screen.getByRole("button", { name: "Lineage · 1 running" });
+  await expect.element(badge).toBeVisible();
+  expect(page.getByRole("button", { name: new RegExp(title) }).query()).toBeNull();
+  await badge.click();
+  await expect.element(page.getByRole("button", { name: new RegExp(title) })).toBeVisible();
+
+  state.relatedShells = [];
+  await screen.rerender(panel(true));
+  await expect.element(badge).not.toBeInTheDocument();
+  state.relatedShells = [switchedChildShell("running")];
+  await screen.rerender(panel());
 
   const activeRow = screen.getByRole("button", { name: new RegExp(title) });
   await expect.element(activeRow).toBeVisible();

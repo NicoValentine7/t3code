@@ -24,40 +24,37 @@ import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
 
 const MINUTE = 60_000;
 
-export function exhaustedUsageWindow(
-  provider: ServerProvider | undefined,
-  now: number,
-  model?: string,
-) {
-  const windows = provider?.usageLimits?.windows ?? [];
-  const exhausted = windows.filter(
-    (window) =>
-      (window.usedPercent ?? 0) >= 100 &&
+function activeUsageWindows(provider: ServerProvider | undefined, now: number, model?: string) {
+  return (provider?.usageLimits?.windows ?? []).filter((window) => {
+    const reset = Date.parse(window.resetsAt ?? "");
+    return (
+      (!Number.isFinite(reset) || reset > now) &&
       (model === undefined || window.modelIds === undefined || window.modelIds.includes(model)) &&
       (model === undefined ||
         window.providerIds === undefined ||
-        window.providerIds.includes(model.split("/")[0] ?? "")) &&
-      (!window.resetsAt ||
-        !Number.isFinite(Date.parse(window.resetsAt)) ||
-        Date.parse(window.resetsAt) > now),
-  );
-  if (model === undefined) return exhausted[0];
-  switch (provider?.driver) {
-    case "cursor": {
-      const api = exhausted.find((window) => window.id === "apiPercentUsed");
-      const auto = exhausted.find((window) => window.id === "autoPercentUsed");
-      return /^(auto|default|grok|composer)/.test(model) ? auto && api : api;
-    }
+        window.providerIds.includes(model.split("/")[0] ?? ""))
+    );
+  });
+}
+
+function usageWindowsForModel(provider: ServerProvider, now: number, model: string) {
+  const windows = activeUsageWindows(provider, now, model);
+  switch (provider.driver) {
     case "antigravity": {
       const family = model.match(/^(gemini|claude|gpt)-/)?.[1];
-      const geminiTier =
-        family === "gemini" ? model.match(/(?:^|-)(argon|carbon)(?:$|-)/)?.[1] : undefined;
-      return exhausted.find((window) => {
-        const poolTier = window.id.match(/^gemini-(argon|carbon)-/)?.[1];
-        if (poolTier !== undefined) {
-          return family === undefined || geminiTier === poolTier;
-        }
+      const tier =
+        family === "gemini" ? model.match(/-(argon|carbon|neon|hydrogen)(?:-|$)/)?.[1] : undefined;
+      const tierPattern = /^gemini-(argon|carbon|neon|hydrogen)-/;
+      // A dedicated tier reports its own Gemini allowance instead of the default Gemini pool.
+      const hasDedicatedPool =
+        tier !== undefined &&
+        provider.usageLimits?.windows.some((window) => window.id.match(tierPattern)?.[1] === tier);
+      return windows.filter((window) => {
+        if (window.modelIds !== undefined) return true;
+        const poolTier = window.id.match(tierPattern)?.[1];
+        if (poolTier !== undefined) return family === undefined || tier === poolTier;
         const pool = window.id.match(/^(gemini|claude|gpt|3p)-/)?.[1];
+        if (pool === "gemini" && hasDedicatedPool) return false;
         return (
           pool === undefined ||
           family === undefined ||
@@ -66,20 +63,206 @@ export function exhaustedUsageWindow(
         );
       });
     }
+    case "claudeAgent": {
+      const token = model.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+      return windows.filter(
+        (window) =>
+          window.modelIds !== undefined ||
+          !window.id.startsWith("seven_day_") ||
+          token.includes(window.id.slice("seven_day_".length)),
+      );
+    }
     case "codex": {
-      // Seat-based plans spend credits only past their plan windows, so the credit cap blocks only plans without them.
-      const hasPlanWindows = windows.some(
+      // Seat-based plans spend credits only past their plan windows.
+      const hasPlanWindows = provider.usageLimits?.windows.some(
         (window) => window.id === "primary" || window.id === "secondary",
       );
-      return exhausted.find((window) => window.id !== "individual" || !hasPlanWindows);
+      return windows.filter((window) => window.id !== "individual" || !hasPlanWindows);
     }
     case "opencode":
-      return exhausted.find(
+      return windows.filter(
         (window) => !window.id.startsWith("go_") || model.startsWith("opencode-go/"),
       );
     default:
-      return exhausted[0];
+      return windows;
   }
+}
+
+export function exhaustedUsageWindow(
+  provider: ServerProvider | undefined,
+  now: number,
+  model?: string,
+) {
+  const windows =
+    provider !== undefined && model !== undefined
+      ? usageWindowsForModel(provider, now, model)
+      : activeUsageWindows(provider, now);
+  const exhausted = windows.filter((window) => window.usedPercent >= 100);
+  if (provider?.driver === "cursor" && model !== undefined) {
+    const api = exhausted.find((window) => window.id === "apiPercentUsed");
+    const auto = exhausted.find((window) => window.id === "autoPercentUsed");
+    return /^(auto|default|grok|composer)/.test(model) ? auto && api : api;
+  }
+  return exhausted[0];
+}
+
+export type QuotaHealth = "healthy" | "conserving" | "exhausted" | "unknown";
+
+export function evaluateProviderQuota(provider: ServerProvider, now: number, model?: string) {
+  const windows =
+    model === undefined
+      ? activeUsageWindows(provider, now)
+      : usageWindowsForModel(provider, now, model);
+  // Claude's monthly budget is overage when a subscription allowance exists.
+  const hasClaudePlan =
+    provider.driver === "claudeAgent" &&
+    provider.usageLimits?.windows.some(({ id }) => id === "five_hour" || id === "seven_day");
+  const quotaWindows = hasClaudePlan ? windows.filter(({ id }) => id !== "monthly_spend") : windows;
+  const limitingWindow = quotaWindows.reduce<ServerProviderUsageWindow | undefined>(
+    (highest, window) =>
+      highest === undefined || window.usedPercent > highest.usedPercent ? window : highest,
+    undefined,
+  );
+  const usedPercent =
+    provider.usageLimits?.zeroSpendCap && !hasClaudePlan ? 100 : limitingWindow?.usedPercent;
+  const health: QuotaHealth =
+    usedPercent === undefined
+      ? "unknown"
+      : usedPercent >= 98
+        ? "exhausted"
+        : usedPercent >= 85
+          ? "conserving"
+          : "healthy";
+  return { health, usedPercent, resetsAt: limitingWindow?.resetsAt };
+}
+
+const ENTRY_MODELS = {
+  neon: "gemini-4-neon",
+  carbon: "gemini-4-carbon",
+  sonnet: "claude-sonnet-5-5",
+  opus: "claude-opus-5-5",
+  sol: "gpt-6.2-sol",
+  astra: "gpt-6.2-astra",
+} as const;
+
+export function isQuotaRoutingProvider(provider: ServerProvider) {
+  return (
+    provider.enabled &&
+    provider.installed &&
+    provider.status !== "error" &&
+    provider.status !== "disabled" &&
+    provider.auth.status !== "unauthenticated" &&
+    isProviderAvailable(provider)
+  );
+}
+
+function quotaCandidates(
+  providers: readonly ServerProvider[],
+  now: number,
+  accepts: (provider: ServerProvider, slug: string) => boolean,
+) {
+  return providers
+    .filter(isQuotaRoutingProvider)
+    .flatMap((provider) =>
+      provider.models
+        .filter((model) => accepts(provider, model.slug))
+        .map((model) => ({
+          provider,
+          selection: {
+            instanceId: provider.instanceId,
+            model: model.slug,
+          } satisfies ModelSelection,
+          ...evaluateProviderQuota(provider, now, model.slug),
+        })),
+    )
+    .filter(
+      (candidate): candidate is typeof candidate & { usedPercent: number } =>
+        candidate.usedPercent !== undefined && candidate.health !== "exhausted",
+    )
+    .sort((a, b) => a.usedPercent - b.usedPercent);
+}
+
+export function recommendEntryModel(providers: readonly ServerProvider[], now: number) {
+  const antigravity = quotaCandidates(
+    providers,
+    now,
+    (provider, slug) =>
+      provider.driver === "antigravity" &&
+      (slug === ENTRY_MODELS.neon || slug === ENTRY_MODELS.carbon),
+  );
+  const neon = antigravity.find(
+    (candidate) =>
+      candidate.selection.model === ENTRY_MODELS.neon && candidate.health === "healthy",
+  );
+  const carbon = antigravity.find(
+    (candidate) =>
+      candidate.selection.model === ENTRY_MODELS.carbon && candidate.health === "healthy",
+  );
+  const alternate = quotaCandidates(
+    providers,
+    now,
+    (provider, slug) =>
+      (provider.driver === "codex" && slug === ENTRY_MODELS.sol) ||
+      (provider.driver === "claudeAgent" &&
+        (slug === ENTRY_MODELS.sonnet || slug === ENTRY_MODELS.opus)),
+  );
+  return neon ?? carbon ?? alternate[0] ?? antigravity[0];
+}
+
+export function delegationQuotaAlternatives(
+  providers: readonly ServerProvider[],
+  now: number,
+  requested?: {
+    readonly provider: ServerProvider;
+    readonly model: string;
+    readonly options?: ModelSelection["options"];
+  },
+): readonly {
+  provider: ServerProvider;
+  selection: ModelSelection;
+  health: QuotaHealth;
+  usedPercent: number | undefined;
+}[] {
+  const health =
+    requested && evaluateProviderQuota(requested.provider, now, requested.model).health;
+  if (
+    health === "conserving" &&
+    requested?.provider.driver === "codex" &&
+    requested.model === ENTRY_MODELS.astra
+  ) {
+    const provider = providers.find(
+      (candidate) =>
+        candidate.instanceId === requested.provider.instanceId &&
+        isQuotaRoutingProvider(candidate) &&
+        candidate.models.some(({ slug }) => slug === ENTRY_MODELS.sol),
+    );
+    if (provider === undefined) return [];
+    const solQuota = evaluateProviderQuota(provider, now, ENTRY_MODELS.sol);
+    if (solQuota.health === "exhausted") return [];
+    const effort = requested.options?.find(({ id }) => id === "reasoningEffort")?.value;
+    const value = effort === "minimal" || effort === "low" || effort === "medium" ? effort : "high";
+    return [
+      {
+        provider,
+        ...solQuota,
+        selection: {
+          instanceId: provider.instanceId,
+          model: ENTRY_MODELS.sol,
+          options: [{ id: "reasoningEffort", value }],
+        },
+      },
+    ];
+  }
+  if (requested !== undefined && health !== "exhausted") return [];
+  return quotaCandidates(
+    providers,
+    now,
+    (provider, slug) =>
+      provider.driver !== requested?.provider.driver &&
+      ((provider.driver === "codex" && slug === ENTRY_MODELS.sol) ||
+        (provider.driver === "claudeAgent" && slug === ENTRY_MODELS.sonnet) ||
+        provider.driver === "antigravity"),
+  );
 }
 
 export function resolveNewThreadModelSelection(input: {

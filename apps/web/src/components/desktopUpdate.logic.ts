@@ -73,27 +73,8 @@ export function resolveDesktopUpdateButtonAction(
   return "none";
 }
 
-export function shouldShowArm64IntelBuildWarning(state: DesktopUpdateState | null): boolean {
-  return state?.hostArch === "arm64" && state.appArch === "x64";
-}
-
 export function isDesktopUpdateButtonDisabled(state: DesktopUpdateState | null): boolean {
   return state?.status === "downloading";
-}
-
-export function getArm64IntelBuildWarningDescription(
-  state: DesktopUpdateState,
-  resolve: MessageResolver = m,
-): string {
-  if (!shouldShowArm64IntelBuildWarning(state)) {
-    return resolve(msg("This install is using the correct architecture."));
-  }
-
-  return resolve(
-    msg(
-      "This Mac is running the Intel build under Rosetta. Open a fork update thread to build the Apple Silicon app.",
-    ),
-  );
 }
 
 export function getDesktopUpdateButtonTooltip(
@@ -186,15 +167,4 @@ export function getDesktopUpdateDisabledReason(
   return (
     state.message?.trim() || resolve(msg("Automatic updates are not available in this build."))
   );
-}
-
-export function getDesktopUpdateIdleTooltip(
-  state: Pick<DesktopUpdateState, "enabled" | "status" | "message"> | null,
-  managedDenial?: string,
-  resolve: MessageResolver = m,
-) {
-  const disabledReason = getDesktopUpdateDisabledReason(state, managedDenial, resolve);
-  return disabledReason
-    ? { title: resolve(msg("Updates unavailable")), detail: disabledReason }
-    : { title: resolve(msg("Check for updates")), detail: null };
 }

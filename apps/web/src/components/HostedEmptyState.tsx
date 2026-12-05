@@ -1,6 +1,5 @@
 import { useAuth } from "@clerk/react";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { Link } from "@tanstack/react-router";
 import { T } from "gt-react";
 import { CheckIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
@@ -14,6 +13,7 @@ import { InstallT3Commands } from "./InstallT3Commands";
 import { retryClerkLoad, useClerkLoadFailed } from "./clerk/clerkLoadFailure";
 import { useT3ConnectAuthPrompt } from "./clerk/useT3ConnectAuthPrompt";
 import { CloudEnvironmentConnectRows } from "./cloud/CloudEnvironmentConnectList";
+import { LocalEnvironmentSetting } from "./settings/LocalEnvironmentSetting";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { SidebarInset } from "./ui/sidebar";
@@ -40,21 +40,19 @@ export function HostedEmptyState() {
             <EmptyTitle>
               {localEnvironmentOff ? <T>This computer is off</T> : <T>No computer connected</T>}
             </EmptyTitle>
-            <EmptyDescription>
-              {localEnvironmentOff ? (
-                <T>Turn it back on, or connect a different computer.</T>
-              ) : cloudEnabled ? (
-                <T>Your agents run on your computer.</T>
-              ) : (
-                <T>Your agents run on your computer. Start T3 Code there first.</T>
-              )}
-            </EmptyDescription>
+            {localEnvironmentOff ? null : (
+              <EmptyDescription>
+                {cloudEnabled ? (
+                  <T>Your agents run on your computer.</T>
+                ) : (
+                  <T>Your agents run on your computer. Start T3 Code there first.</T>
+                )}
+              </EmptyDescription>
+            )}
           </EmptyHeader>
           <EmptyContent>
             {localEnvironmentOff ? (
-              <Button render={<Link to="/settings/connections" />} size="sm">
-                <T>Open Environments</T>
-              </Button>
+              <LocalEnvironmentSetting />
             ) : (
               <ol className="w-full space-y-4 text-left">
                 {cloudEnabled ? <T3ConnectSteps /> : <PairingSteps />}
@@ -133,11 +131,6 @@ function PairingSteps() {
     <>
       <SetupStep number={1}>
         <RunOnComputer command="t3 pair" />
-      </SetupStep>
-      <SetupStep number={2}>
-        <Button render={<Link to="/settings/connections" />} size="sm">
-          <T>Add pairing link</T>
-        </Button>
       </SetupStep>
     </>
   );

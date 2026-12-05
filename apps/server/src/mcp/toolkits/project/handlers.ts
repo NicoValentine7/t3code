@@ -434,7 +434,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         // project's effective defaults, as the composer does. Its mode stays
         // within the ceiling it was approved with.
         const projectDefaults = caller === undefined ? projectSettings : undefined;
-        const modelSelection =
+        let modelSelection =
           launchedModel ??
           validatedModelSelection ??
           caller?.modelSelection ??
@@ -465,12 +465,33 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             : runtimeMode;
         if (!replaying) {
           const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
-          startedRuntimeMode = yield* resolveRuntimeMode(startedRuntimeMode, input.runtimeMode, {
+          const { instanceId } = modelSelection;
+          const originalTarget = {
             modelSelection,
-            supportedRuntimeModes: providers.find(
-              (provider) => provider.instanceId === modelSelection.instanceId,
-            )?.supportedRuntimeModes,
-          });
+            supportedRuntimeModes: providers.find((provider) => provider.instanceId === instanceId)
+              ?.supportedRuntimeModes,
+          };
+          const target =
+            linkOrigin !== undefined && input.delegatedFrom !== undefined
+              ? yield* OrchestrationMcp.resolveDelegationQuotaTarget({
+                  target: originalTarget,
+                  providers: OrchestrationMcp.withWorkspaceModels(
+                    providers,
+                    workspaceStrategy?.type === "existing_worktree"
+                      ? workspaceStrategy.worktreePath
+                      : project?.workspaceRoot,
+                  ),
+                  projectId,
+                  parentMode: startedRuntimeMode,
+                  requestedMode: input.runtimeMode,
+                })
+              : originalTarget;
+          modelSelection = target.modelSelection;
+          startedRuntimeMode = yield* resolveRuntimeMode(
+            startedRuntimeMode,
+            input.runtimeMode,
+            target,
+          );
         }
         const result = yield* ThreadMessageIntake.launchThread({
           commandId,

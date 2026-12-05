@@ -120,8 +120,13 @@ export function useRightPanelSurfaceClose(input: {
   const finishClose = (toClose: readonly RightPanelSurface[]) => {
     if (!threadRef) return;
     const store = useRightPanelStore.getState();
-    const { activeSurfaceId, surfaces } = selectThreadRightPanelState(store.byThreadKey, threadRef);
-    const openIds = new Set(surfaces.map((surface) => surface.id));
+    const { activeSurfaceId, surfaces, floatingSideChats } = selectThreadRightPanelState(
+      store.byThreadKey,
+      threadRef,
+    );
+    const openIds = new Set(
+      [...surfaces, ...(floatingSideChats?.surfaces ?? [])].map((surface) => surface.id),
+    );
     const closingSurfaces = toClose.filter((surface) => openIds.has(surface.id));
     if (closingSurfaces.length === 0) return;
     // Close the tabs before releasing sessions, which can prune the tabs during reconciliation.
@@ -136,6 +141,7 @@ export function useRightPanelSurfaceClose(input: {
     for (const surface of releaseOrder) {
       releaseSurfaceResources(threadRef, surface);
     }
+    if (closingSurfaces.every((surface) => surface.kind === "thread" && surface.floating)) return;
     const nextActiveSurface = selectActiveRightPanelSurface(
       useRightPanelStore.getState().byThreadKey,
       threadRef,

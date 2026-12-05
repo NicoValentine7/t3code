@@ -41,6 +41,38 @@ async function reloadRightPanelStore() {
 }
 
 describe("rightPanelStore", () => {
+  it("preserves the split panel when a side chat floats, minimizes, and reopens", async () => {
+    const store = useRightPanelStore.getState();
+    const panel = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    store.open(refA, "diff");
+    store.openFloatingSideChat(refA, refB.threadId);
+    const id = `thread:${refB.threadId}`;
+    expect(panel()).toMatchObject({
+      isOpen: true,
+      activeSurfaceId: "diff",
+      surfaces: [{ id: "diff" }],
+      floatingSideChats: { expandedId: id, surfaces: [{ id }] },
+    });
+    store.minimizeFloatingSideChat(refA);
+    expect(panel().floatingSideChats?.expandedId).toBeNull();
+    await reloadRightPanelStore();
+    expect(panel().floatingSideChats?.surfaces).toHaveLength(1);
+    store.closeSurface(refA, id);
+    const closed = useClosedViewStore.getState().entries[0]!;
+    expect(closed).toMatchObject({ kind: "panel-tab", surface: { id, floating: true } });
+    expect(
+      await reopenClosedView(closed, {
+        workspaceAvailable: true,
+        openPreview: () => {
+          throw new Error("A side chat must not create a browser session");
+        },
+      }),
+    ).toBe(true);
+    expect(panel().activeSurfaceId).toBe("diff");
+    expect(panel().floatingSideChats?.expandedId).toBe(id);
+  });
+
   it("opens a hosted side chat's panel actions in its parent's panel until unhosted", () => {
     const store = useRightPanelStore.getState();
     const unhost = hostRightPanel(refB, refA);
@@ -1348,6 +1380,22 @@ describe("rightPanelStore", () => {
       terminalIds: ["term-2"],
       activeTerminalId: "term-2",
     });
+  });
+
+  it("reopens a terminal in its existing split instead of adding a duplicate tab", () => {
+    const store = useRightPanelStore.getState();
+    store.openTerminal(refA, "term-1");
+    store.splitTerminal(refA, "terminal:term-1", "term-2");
+    store.activateTerminal(refA, "terminal:term-1", "term-1");
+    store.toggleVisibility(refA);
+    store.openTerminal(refA, "term-2");
+
+    const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(panel.isOpen).toBe(true);
+    expect(panel.activeSurfaceId).toBe("terminal:term-1");
+    expect(panel.surfaces).toMatchObject([
+      { id: "terminal:term-1", terminalIds: ["term-1", "term-2"], activeTerminalId: "term-2" },
+    ]);
   });
 
   it("closing the active split pane activates its neighbouring pane, as the drawer does", () => {

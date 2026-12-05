@@ -599,12 +599,12 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     );
     const sdkAnswers: NonNullable<AskUserQuestionInput["answers"]> =
       ClaudeAdapterV2.claudeSdkUserInputAnswers({
-        "Which approach?": ["Simple", "Safe"],
-        "Deploy now?": "Yes",
+        "Which approach?": ["Simple", "Safe", "Keep the production gate"],
+        "Deploy now?": "Yes\nWait for approval",
       });
     assert.deepEqual(sdkAnswers, {
-      "Which approach?": "Simple, Safe",
-      "Deploy now?": "Yes",
+      "Which approach?": "Simple, Safe, Keep the production gate",
+      "Deploy now?": "Yes\nWait for approval",
     });
     assert.isTrue(
       ClaudeAdapterV2.ClaudeProviderCapabilitiesV2.planning.supportsStructuredQuestions,

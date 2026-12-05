@@ -4328,7 +4328,10 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                     id: " choice ",
                     header: "Choice",
                     question: "Which option?",
-                    options: [{ label: "A", description: "Option A" }],
+                    options: [
+                      { label: "A", description: "Option A" },
+                      { label: "B", description: "Option B" },
+                    ],
                   },
                 ],
               },
@@ -4337,7 +4340,10 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           {
             type: "expect_outbound",
             label: "answer",
-            frame: { id: 100, result: { answers: { " choice ": { answers: ["A"] } } } },
+            frame: {
+              id: 100,
+              result: { answers: { " choice ": { answers: ["A\nB\nKeep the production gate"] } } },
+            },
           },
           {
             type: "emit_inbound",
@@ -4376,7 +4382,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       const publishedId = questionItem()!.questions[0]!.id;
       yield* harness.runtime.respondToRuntimeRequest({
         requestId: request()!.id,
-        answers: { [publishedId]: ["A"] },
+        answers: { [publishedId]: "A\nB\nKeep the production gate" },
       });
       yield* harness.firstTerminal;
     }).pipe(

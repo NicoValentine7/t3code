@@ -14,10 +14,12 @@ type ShortcutInput = Parameters<typeof useDictationShortcut>[0];
 function Probe({
   speech,
   targetRef,
+  ownsFocus,
   subscribeKeys,
 }: {
   speech: ShortcutInput["speech"];
   targetRef?: RefObject<HTMLElement | null>;
+  ownsFocus?: ShortcutInput["ownsFocus"];
   subscribeKeys?: ShortcutInput["subscribeKeys"];
 }) {
   useDictationShortcut({
@@ -27,6 +29,7 @@ function Probe({
     terminalOpen: false,
     modelPickerOpen: false,
     ...(targetRef ? { targetRef } : {}),
+    ...(ownsFocus ? { ownsFocus } : {}),
     ...(subscribeKeys ? { subscribeKeys, ownsFocus: () => true } : {}),
   });
   return null;
@@ -61,6 +64,38 @@ it("leaves the browser shortcut alone when dictation is off", async () => {
   await using _screen = await render(<Probe speech={speech} />);
   expect(press()).toBe(true);
   expect(speech.start).not.toHaveBeenCalled();
+});
+
+it("starts in a focused side chat pane and lets its recording finish after focus moves", async () => {
+  const main = actions(true, "toggle");
+  const side = actions(true, "toggle");
+  const pane = createRef<HTMLDivElement>();
+  const composer = createRef<HTMLTextAreaElement>();
+  const ownsFocus = () => pane.current?.contains(document.activeElement) ?? false;
+  function probes(state: ShortcutInput["speech"]["state"] = side.state) {
+    return (
+      <>
+        <Probe speech={main} />
+        <div ref={pane}>
+          <Probe speech={{ ...side, state }} targetRef={composer} ownsFocus={ownsFocus} />
+          <textarea ref={composer} aria-label="Side chat composer" />
+          <button type="button">Side chat timeline</button>
+        </div>
+        <button type="button">Main chat timeline</button>
+      </>
+    );
+  }
+  await using screen = await render(probes());
+  screen.getByRole("button", { name: "Side chat timeline" }).element().focus();
+  expect(press()).toBe(false);
+  expect(side.start).toHaveBeenCalledOnce();
+  expect(main.start).not.toHaveBeenCalled();
+
+  await screen.rerender(probes({ ...side.state, phase: "recording" }));
+  screen.getByRole("button", { name: "Main chat timeline" }).element().focus();
+  expect(press()).toBe(false);
+  expect(side.stop).toHaveBeenCalledOnce();
+  expect(main.start).not.toHaveBeenCalled();
 });
 
 it("stops on a new press when the OS omitted keyup, but ignores autorepeat", async () => {

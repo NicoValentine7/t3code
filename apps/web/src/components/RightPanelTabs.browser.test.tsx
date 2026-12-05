@@ -553,6 +553,46 @@ describe("add surface launcher", () => {
     expect(page.getByRole("menu").query()).toBeNull();
   });
 
+  it("shows only browser, files, diff and pull request on the empty panel", async () => {
+    const onAddTerminal = vi.fn();
+    const onAddDevice = vi.fn();
+    const onAddSideChat = vi.fn();
+    const onAddPullRequests = vi.fn();
+    await using screen = await render(
+      <RightPanelTabs
+        {...(panel(DIFF_SURFACE).props as RightPanelTabsProps)}
+        open
+        surfaces={[]}
+        activeSurfaceId={null}
+        browserAvailable
+        terminalAvailable
+        filesAvailable
+        diffAvailable
+        deviceAvailable
+        sideChatAvailable
+        pullRequestAvailable
+        pullRequestsAvailable
+        onAddTerminal={onAddTerminal}
+        onAddDevice={onAddDevice}
+        onAddSideChat={onAddSideChat}
+        onAddPullRequests={onAddPullRequests}
+      />,
+    );
+    const launcher = screen.container.querySelector("[data-surface-launcher-keys]")!;
+    expect(
+      Array.from(
+        launcher.querySelectorAll("button:not([aria-label])"),
+        (button) => button.textContent,
+      ),
+    ).toEqual(["BrowserB", "FilesF", "DiffD", "Pull requestP"]);
+    expect(launcher).toHaveAttribute("data-surface-launcher-keys", "BFDP");
+    await userEvent.keyboard("tmls");
+    expect(onAddTerminal).not.toHaveBeenCalled();
+    expect(onAddDevice).not.toHaveBeenCalled();
+    expect(onAddSideChat).not.toHaveBeenCalled();
+    expect(onAddPullRequests).not.toHaveBeenCalled();
+  });
+
   it("ignores launcher shortcuts and Mod+T while a fallback context menu is open or the panel is closing", async () => {
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     const onAddFiles = vi.fn();

@@ -31,6 +31,7 @@ import {
   type OrchestratorMcpScheduledTask,
   type OrchestratorMcpScheduleTaskInput,
   type OrchestratorMcpScheduleTaskResult,
+  type OrchestratorMcpRuntimeMode,
   type OrchestratorMcpTarget,
   type OrchestratorMcpTaskCancelInput,
   type OrchestratorMcpTaskCancelResult,
@@ -77,6 +78,7 @@ import {
   normalizeThreadPullRequestKey,
   visibleThreadPullRequests,
 } from "../sourceControl/threadPullRequests.ts";
+import { delegationQuotaAlternatives } from "@t3tools/shared/usageLimits";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -499,6 +501,70 @@ function providerConstraints(
   }
   return constraints;
 }
+
+export const resolveDelegationQuotaTarget = Effect.fn(
+  "OrchestratorMcpService.resolveDelegationQuotaTarget",
+)(function* (input: {
+  readonly target: ResolvedTarget;
+  readonly providers: readonly ServerProvider[];
+  readonly projectId: ProjectId;
+  readonly parentMode: RuntimeMode;
+  readonly requestedMode: OrchestratorMcpRuntimeMode | undefined;
+}) {
+  const { modelSelection: selection } = input.target;
+  const provider = input.providers.find(
+    (candidate) => candidate.instanceId === selection.instanceId,
+  );
+  if (provider === undefined) return input.target;
+  const alternatives = delegationQuotaAlternatives(
+    input.providers,
+    yield* Clock.currentTimeMillis,
+    {
+      provider,
+      model: advertisedModel(provider, selection.model)?.slug ?? selection.model,
+      options: selection.options,
+    },
+  );
+  if (alternatives.length === 0) return input.target;
+  const adapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
+  const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+  const instanceIds = new Set(yield* adapters.list());
+  for (const alternative of alternatives) {
+    if (
+      providerConstraints(alternative.provider, instanceIds.has(alternative.provider.instanceId))
+        .length > 0
+    )
+      continue;
+    const candidate = {
+      modelSelection: alternative.selection,
+      supportedRuntimeModes: alternative.provider.supportedRuntimeModes,
+    };
+    const enabled =
+      candidate.modelSelection.instanceId === selection.instanceId ||
+      (yield* threadManagement.isProviderInstanceEnabledForProject({
+        projectId: input.projectId,
+        instanceId: candidate.modelSelection.instanceId,
+      }));
+    if (!enabled) continue;
+    const mode = yield* Effect.option(
+      resolveRuntimeMode(input.parentMode, input.requestedMode, candidate),
+    );
+    if (Option.isNone(mode)) continue;
+    const descriptors = advertisedModel(alternative.provider, candidate.modelSelection.model)
+      ?.capabilities?.optionDescriptors;
+    const options = candidate.modelSelection.options?.filter(
+      (option) => invalidOptionSelections([option], descriptors).length === 0,
+    );
+    return {
+      ...candidate,
+      modelSelection: {
+        ...candidate.modelSelection,
+        ...(options === undefined ? {} : { options }),
+      },
+    };
+  }
+  return input.target;
+});
 
 /** Older persisted selections or providers without descriptors can still hold options a model does not declare. */
 function knownOptions(
@@ -3034,14 +3100,30 @@ const make = Effect.gen(function* () {
         operation: "delegate-task",
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
-      const target = yield* resolveTargetRechecking({
+      const cwd = yield* parentWorkspaceCwd(parent);
+      let target = yield* resolveTargetRechecking({
         parent,
         target: input.target,
         providers,
-        cwd: yield* parentWorkspaceCwd(parent),
+        cwd,
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
       });
+      if (!isRetryOfAcceptedDelegation) {
+        target = yield* resolveDelegationQuotaTarget({
+          target,
+          providers: withWorkspaceModels(yield* loadProviders, cwd),
+          projectId: parent.thread.projectId,
+          parentMode: parent.thread.runtimeMode,
+          requestedMode: input.runtimeMode,
+        }).pipe(
+          Effect.provideService(
+            ProviderAdapterRegistry.ProviderAdapterRegistryV2,
+            providerAdapters,
+          ),
+          Effect.provideService(ThreadManagementService.ThreadManagementService, threadManagement),
+        );
+      }
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
         input.runtimeMode,

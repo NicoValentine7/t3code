@@ -249,18 +249,18 @@ it("re-enables Save when a When editor closes on an expression it could not pars
       <KeybindingsSettingsPanel />
     </RegistryProvider>,
   );
-  const whenTrigger = screen.getByRole("button", { name: "Edit when clause for Terminal: Toggle" });
+  const whenTrigger = screen.getByRole("button", { name: "Edit when clause for Sidebar: Toggle" });
   const expression = screen.getByRole("textbox", { name: "When expression" });
 
   await whenTrigger.click();
-  await userEvent.type(expression, "terminalFocus");
+  await userEvent.type(expression, "composerFocus");
   await userEvent.type(expression, " &&");
   await expect.element(screen.getByRole("button", { name: "Save" })).toBeDisabled();
 
   await userEvent.keyboard("{Escape}");
   await whenTrigger.click();
 
-  await expect.element(expression).toHaveValue("terminalFocus");
+  await expect.element(expression).toHaveValue("composerFocus");
   await expect.element(screen.getByRole("button", { name: "Save" })).toBeEnabled();
 });
 

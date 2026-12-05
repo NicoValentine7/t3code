@@ -22,6 +22,9 @@ import {
   collectLimitPools,
   elapsedShare,
   exhaustedUsageWindow,
+  delegationQuotaAlternatives,
+  evaluateProviderQuota,
+  recommendEntryModel,
   paceOf,
   paceRemainingPercent,
   usesChatGptSharing,
@@ -2085,5 +2088,170 @@ describe("ChatGPT sharing presentation", () => {
         auth: { status: "unauthenticated", subscriptionSharing: true },
       }),
     ).toBe(false);
+  });
+});
+
+describe("quota-aware routing", () => {
+  const checkedAt = "2026-12-05T00:00:00.000Z";
+  const now = Date.parse(checkedAt);
+  const window = (
+    id: string,
+    usedPercent: number,
+    fields?: { modelIds?: string[]; providerIds?: string[]; resetsAt?: string },
+  ) => ({ id, label: id, usedPercent, kind: "weekly" as const, ...fields });
+  function account(
+    driver: string,
+    models: string[],
+    windows: ReturnType<typeof window>[],
+  ): ServerProvider {
+    return {
+      instanceId: ProviderInstanceId.make(driver),
+      driver: ProviderDriverKind.make(driver),
+      enabled: true,
+      installed: true,
+      status: "ready",
+      auth: { status: "authenticated" },
+      version: "test",
+      checkedAt,
+      models: models.map((slug) => ({ slug, name: slug, isCustom: false, capabilities: null })),
+      slashCommands: [],
+      skills: [],
+      usageLimits: { checkedAt, windows },
+    };
+  }
+  const antigravity = (neon: number, carbon: number) =>
+    account(
+      "antigravity",
+      ["gemini-4-neon", "gemini-4-carbon"],
+      [window("gemini-weekly", neon), window("gemini-carbon-weekly", carbon), window("3p-5h", 100)],
+    );
+  const codex = (used: number) =>
+    account("codex", ["gpt-6.2-astra", "gpt-6.2-sol"], [window("primary", used)]);
+  const claude = (used: number) =>
+    account(
+      "claudeAgent",
+      ["claude-sonnet-5-5", "claude-opus-5-5"],
+      [window("seven_day", used), window("seven_day_opus", 96)],
+    );
+
+  it.each([
+    [84.99, "healthy"],
+    [85, "conserving"],
+    [97.99, "conserving"],
+    [98, "exhausted"],
+  ] as const)("classifies %s percent as %s", (used, status) =>
+    expect(evaluateProviderQuota(codex(used), now, "gpt-6.2-astra").health).toBe(status),
+  );
+
+  it("does not treat reset windows or unrelated model/provider scopes as current quota", () => {
+    const provider = account(
+      "openrouter",
+      [],
+      [
+        window("past", 100, { resetsAt: checkedAt }),
+        window("other-model", 100, { modelIds: ["openai/other"] }),
+        window("other-provider", 100, { providerIds: ["anthropic"] }),
+        window("active", 55, { modelIds: ["openai/model"], providerIds: ["openai"] }),
+      ],
+    );
+    expect(evaluateProviderQuota(provider, now, "openai/model")).toMatchObject({
+      usedPercent: 55,
+      health: "healthy",
+    });
+    expect(evaluateProviderQuota(provider, now, "openai/unreported").health).toBe("unknown");
+  });
+
+  it("prioritizes healthy Neon, then Carbon, then the available model with most quota", () => {
+    expect(recommendEntryModel([antigravity(84, 2), codex(1)], now)?.selection.model).toBe(
+      "gemini-4-neon",
+    );
+    expect(recommendEntryModel([antigravity(85, 50), codex(1)], now)?.selection.model).toBe(
+      "gemini-4-carbon",
+    );
+    expect(
+      recommendEntryModel([antigravity(95, 98), codex(20), claude(7)], now)?.selection.model,
+    ).toBe("claude-sonnet-5-5");
+    expect(
+      recommendEntryModel([antigravity(100, 98), { ...claude(7), enabled: false }, codex(20)], now)
+        ?.selection.model,
+    ).toBe("gpt-6.2-sol");
+    expect(recommendEntryModel([antigravity(100, 98), codex(99)], now)).toBeUndefined();
+  });
+
+  it("keeps a Claude subscription usable when paid overage has no budget", () => {
+    const provider = claude(20);
+    const usageLimits = {
+      checkedAt,
+      zeroSpendCap: true,
+      windows: provider.usageLimits?.windows ?? [],
+    };
+    expect(
+      evaluateProviderQuota({ ...provider, usageLimits }, now, "claude-sonnet-5-5").health,
+    ).toBe("healthy");
+    expect(
+      evaluateProviderQuota({ ...provider, usageLimits: { ...usageLimits, windows: [] } }, now)
+        .health,
+    ).toBe("exhausted");
+  });
+
+  it("caps excessive reasoning when moving Astra to Sol and preserves lower explicit reasoning", () => {
+    const provider = codex(85);
+    for (const [requested, expected] of [
+      [undefined, "high"],
+      ["xhigh", "high"],
+      ["medium", "medium"],
+    ] as const) {
+      const options =
+        requested === undefined ? undefined : [{ id: "reasoningEffort", value: requested }];
+      expect(
+        delegationQuotaAlternatives([provider], now, {
+          provider,
+          model: "gpt-6.2-astra",
+          options,
+        })[0]?.selection,
+      ).toEqual({
+        instanceId: provider.instanceId,
+        model: "gpt-6.2-sol",
+        options: [{ id: "reasoningEffort", value: expected }],
+      });
+    }
+  });
+
+  it("ranks known cross-driver capacity and keeps the request when no capacity is known", () => {
+    const provider = codex(98);
+    const original = { provider, model: "gpt-6.2-astra" };
+    expect(
+      delegationQuotaAlternatives([provider, claude(89), antigravity(31, 43)], now, original).map(
+        (candidate) => candidate.selection.model,
+      ),
+    ).toEqual(["gemini-4-neon", "gemini-4-carbon", "claude-sonnet-5-5"]);
+    expect(delegationQuotaAlternatives([provider, claude(89)], now, original)[0]?.health).toBe(
+      "conserving",
+    );
+    expect(
+      delegationQuotaAlternatives(
+        [provider, { ...claude(0), usageLimits: undefined }, antigravity(100, 99)],
+        now,
+        original,
+      ),
+    ).toEqual([]);
+    expect(
+      delegationQuotaAlternatives([provider, claude(10)], now, {
+        provider: codex(40),
+        model: original.model,
+      }),
+    ).toEqual([]);
+  });
+
+  it("can conserve an Astra-only allowance when Sol has no separate reading", () => {
+    const provider = account(
+      "codex",
+      ["gpt-6.2-astra", "gpt-6.2-sol"],
+      [window("astra", 85, { modelIds: ["gpt-6.2-astra"] })],
+    );
+    expect(
+      delegationQuotaAlternatives([provider], now, { provider, model: "gpt-6.2-astra" })[0]
+        ?.selection.model,
+    ).toBe("gpt-6.2-sol");
   });
 });
