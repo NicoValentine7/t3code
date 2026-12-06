@@ -18,6 +18,7 @@ import {
   DEFAULT_CLIENT_SETTINGS,
 } from "@t3tools/contracts";
 
+import type { RunningHome } from "../backend/DesktopHomeOwner.ts";
 import * as DesktopAssets from "../app/DesktopAssets.ts";
 import * as DesktopClerk from "../app/DesktopClerk.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -125,7 +126,17 @@ type DesktopWindowRuntimeServices =
 
 export type DesktopWindowError =
   | ElectronWindow.ElectronWindowCreateError
+  | RunningHomeWindowLoadError
   | PreviewManager.PreviewManagerError;
+
+class RunningHomeWindowLoadError extends Schema.TaggedError<RunningHomeWindowLoadError>()(
+  "RunningHomeWindowLoadError",
+  { cause: Schema.Defect() },
+) {
+  override get message() {
+    return "Could not open the client for the running T3 home.";
+  }
+}
 
 export type MainWindowZoomDirection = "in" | "out" | "reset";
 export type MainWindowContentsCommand = "reload" | "forceReload" | "toggleDevTools";
@@ -134,6 +145,7 @@ export class DesktopWindow extends Context.Service<
   DesktopWindow,
   {
     readonly createMain: Effect.Effect<Electron.BrowserWindow, DesktopWindowError>;
+    readonly openRunningHome: (home: RunningHome) => Effect.Effect<void, DesktopWindowError>;
     readonly ensureMain: Effect.Effect<Electron.BrowserWindow, DesktopWindowError>;
     readonly revealOrCreateMain: Effect.Effect<Electron.BrowserWindow, DesktopWindowError>;
     readonly activate: Effect.Effect<void, DesktopWindowError>;
@@ -1149,8 +1161,11 @@ export const make = Effect.gen(function* () {
     return window;
   }).pipe(Effect.withSpan("desktop.window.createMain"));
 
+  let runningHomeWindow: Electron.BrowserWindow | undefined;
   const ensureMain = Effect.gen(function* () {
     if (yield* Ref.get(desktopState.quitting)) return Option.none<Electron.BrowserWindow>();
+    if (runningHomeWindow && !runningHomeWindow.isDestroyed())
+      return Option.some(runningHomeWindow);
     const existingWindow = yield* electronWindow.main;
     if (Option.isSome(existingWindow)) {
       return existingWindow;
@@ -1277,7 +1292,69 @@ export const make = Effect.gen(function* () {
     yield* dispatch;
   });
 
+  const openRunningHome = Effect.fn("desktop.window.openRunningHome")(function* (
+    home: RunningHome,
+  ) {
+    const url = home.origin.href;
+    const partition = `persist:nagi-local-client:${encodeURIComponent(home.environmentId)}:${home.origin.port}`;
+    const window = yield* electronWindow.create({
+      ...DesktopAppSettings.DEFAULT_MAIN_WINDOW_SIZE,
+      title: environment.displayName,
+      show: false,
+      webPreferences: {
+        partition,
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        webviewTag: false,
+      },
+    });
+    runningHomeWindow = window;
+    const { webContents } = window;
+    // The existing server supplies this renderer and session; keep it outside desktop IPC.
+    webContents.session.setPermissionCheckHandler(() => false);
+    webContents.session.setPermissionRequestHandler((_contents, _permission, callback) =>
+      callback(false),
+    );
+    webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    webContents.on("will-frame-navigate", (event) => {
+      if (!isSameOriginRendererNavigation({ applicationUrl: url, navigationUrl: event.url })) {
+        event.preventDefault();
+      }
+    });
+    webContents.on("will-redirect", (event) => {
+      if (!isSameOriginRendererNavigation({ applicationUrl: url, navigationUrl: event.url })) {
+        event.preventDefault();
+      }
+    });
+    yield* Effect.tryPromise({
+      try: async () => {
+        await webContents.session.setProxy({ mode: "direct" });
+        await window.loadURL(url);
+      },
+      catch: (cause) => new RunningHomeWindowLoadError({ cause }),
+    }).pipe(
+      Effect.onError(() =>
+        Effect.sync(() => {
+          if (!window.isDestroyed()) window.destroy();
+        }),
+      ),
+    );
+    if (window.isDestroyed()) return;
+    window.once(
+      "closed",
+      () =>
+        void runPromise(
+          Ref.get(desktopState.quitting).pipe(
+            Effect.flatMap((quitting) => (quitting ? Effect.void : electronApp.quit)),
+          ),
+        ),
+    );
+    yield* electronWindow.reveal(window);
+  });
+
   return DesktopWindow.of({
+    openRunningHome,
     createMain: createMain.pipe(Effect.flatMap(requireWindow)),
     ensureMain: ensureMain.pipe(Effect.flatMap(requireWindow)),
     revealOrCreateMain,

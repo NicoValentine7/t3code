@@ -234,12 +234,27 @@ const startLocalBackend = Effect.gen(function* () {
     return yield* new DesktopDevelopmentBackendPortRequiredError();
   }
 
+  const openRunningHome = Effect.gen(function* () {
+    if (!environment.isPackaged || environment.isDevelopment || environment.platform !== "darwin") {
+      return false;
+    }
+    const existing = yield* DesktopHomeOwner.findRunningHome();
+    if (Option.isNone(existing) || (yield* Ref.get(state.quitting))) return false;
+    yield* desktopWindow.openRunningHome(existing.value);
+    yield* logBootstrapInfo("opened client for the running T3 home", {
+      pid: existing.value.pid,
+      origin: existing.value.origin.origin,
+    });
+    return true;
+  });
+
+  const usesNativeBackend = !(settings.wslOnly && settings.wslBackendEnabled);
+  if (usesNativeBackend && (yield* openRunningHome)) return false;
+
   yield* DesktopBackendPool.recoverLocalBackend;
   // A backend started while another server holds this home's lock can only exit with code 78.
-  if (
-    !(settings.wslOnly && settings.wslBackendEnabled) &&
-    !(yield* DesktopHomeOwner.awaitHomeOwnershipRelease())
-  ) {
+  if (usesNativeBackend && !(yield* DesktopHomeOwner.awaitHomeOwnershipRelease())) {
+    if (yield* openRunningHome) return false;
     const owner = yield* DesktopHomeOwner.readLiveHomeOwner();
     yield* logBootstrapWarning("bootstrap found another server owning the T3 home", {
       owner: Option.getOrNull(owner),

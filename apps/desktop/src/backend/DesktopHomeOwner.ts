@@ -1,12 +1,14 @@
 // @effect-diagnostics nodeBuiltinImport:off - Probes the server's native SQLite ownership lock.
 import * as NodeSqlite from "node:sqlite";
 
+import { ExecutionEnvironmentDescriptor } from "@t3tools/contracts";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import { msg } from "gt-i18n";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -17,6 +19,7 @@ import { BACKEND_QUIT_STOP_TIMEOUT } from "./DesktopBackendManager.ts";
 const HomeOwnerRuntimeState = Schema.Struct({
   pid: Schema.Int,
   port: Schema.Int,
+  origin: Schema.optional(Schema.String),
   serviceManaged: Schema.optional(Schema.Boolean),
   serverVersion: Schema.optional(Schema.String),
 });
@@ -89,6 +92,58 @@ export const readLiveHomeOwner = Effect.fn("DesktopHomeOwner.readLiveHomeOwner")
   return Option.flatMap(raw, decodeHomeOwner).pipe(
     Option.filter((owner) => isProcessAlive(owner.pid)),
   );
+});
+
+export interface RunningHome {
+  readonly origin: URL;
+  readonly environmentId: string;
+  readonly pid: number;
+}
+
+const decodeDescriptor = HttpClientResponse.schemaBodyJson(ExecutionEnvironmentDescriptor);
+
+export const findRunningHome = Effect.fn("DesktopHomeOwner.findRunningHome")(function* () {
+  if (!(yield* isHomeOwnershipLocked())) return Option.none<RunningHome>();
+  const owner = yield* readLiveHomeOwner();
+  if (Option.isNone(owner)) return Option.none<RunningHome>();
+  const { origin, pid, port, serverVersion } = owner.value;
+  if (
+    port <= 0 ||
+    port > 65_535 ||
+    (origin !== `http://127.0.0.1:${port}` && origin !== `http://[::1]:${port}`)
+  ) {
+    return Option.none<RunningHome>();
+  }
+
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const { stateDir } = yield* DesktopEnvironment.DesktopEnvironment;
+  const environmentId = (yield* fs
+    .readFileString(path.join(stateDir, "environment-id"))
+    .pipe(Effect.orElseSucceed(() => ""))).trim();
+  if (!environmentId) return Option.none<RunningHome>();
+
+  const http = yield* HttpClient.HttpClient;
+  const descriptor = yield* http.get(`${origin}/.well-known/t3/environment`).pipe(
+    Effect.flatMap(HttpClientResponse.filterStatusOk),
+    Effect.flatMap(decodeDescriptor),
+    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+    Effect.timeoutOption(Duration.seconds(2)),
+    Effect.orElseSucceed(() => Option.none<ExecutionEnvironmentDescriptor>()),
+  );
+  if (
+    Option.isNone(descriptor) ||
+    descriptor.value.environmentId !== environmentId ||
+    (serverVersion !== undefined && descriptor.value.serverVersion !== serverVersion) ||
+    !(yield* isHomeOwnershipLocked())
+  ) {
+    return Option.none<RunningHome>();
+  }
+
+  const current = yield* readLiveHomeOwner();
+  return Option.isSome(current) && current.value.pid === pid && current.value.origin === origin
+    ? Option.some({ origin: new URL(origin), environmentId, pid })
+    : Option.none<RunningHome>();
 });
 
 export const homeOwnedMessage = (owner: Option.Option<HomeOwner>): string =>
