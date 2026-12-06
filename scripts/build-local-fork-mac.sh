@@ -2,6 +2,10 @@
 set -euo pipefail
 
 t3code_home=${T3CODE_HOME:-"$HOME/.t3"}
+settings_path="$t3code_home/userdata/settings.json"
+voicebar_state="$HOME/.local/state/voicebar/state.json"
+swap_policy=${T3_ZEN_SWAP_POLICY:-continue}
+user_idle_min_sec=${T3_ZEN_USER_IDLE_MIN_SEC:-20}
 state_db=${T3_ZEN_STATE_DB:-"$t3code_home/userdata/statev2.sqlite"}
 applications_dir=${T3_ZEN_APPLICATIONS_DIR:-"$HOME/Applications"}
 updater_cache_dir=${T3_ZEN_UPDATER_CACHE_DIR:-"$HOME/Library/Caches/t3code-updater"}
@@ -109,10 +113,53 @@ cleanup() {
   release_lock build || true
 }
 
+continuable_run_predicate() {
+  cat <<'SQL'
+status = 'running' AND run_id IN (
+  SELECT r.run_id
+  FROM orchestration_v2_projection_runs r
+  JOIN orchestration_v2_projection_threads t ON t.thread_id = r.thread_id
+  JOIN orchestration_v2_projection_provider_threads p ON p.provider_thread_id = r.provider_thread_id
+  JOIN orchestration_v2_projection_provider_sessions s ON s.provider_session_id = p.provider_session_id
+  WHERE r.status = 'running'
+    AND t.archived_at IS NULL AND t.deleted_at IS NULL
+    AND json_extract(t.payload_json,'$.settledOverride') IS NOT 'settled'
+    AND (json_extract(t.payload_json,'$.snoozedUntil') IS NULL
+      OR julianday(json_extract(t.payload_json,'$.snoozedUntil')) <= julianday('now'))
+    AND p.thread_id = r.thread_id AND p.owner_node_id IS NULL AND p.status = 'active'
+    AND s.status NOT IN ('stopped','error')
+    AND json_extract(r.payload_json,'$.providerInstanceId') = json_extract(t.payload_json,'$.providerInstanceId')
+    AND json_extract(r.payload_json,'$.providerInstanceId') = json_extract(p.payload_json,'$.providerInstanceId')
+    AND json_extract(r.payload_json,'$.providerInstanceId') = json_extract(s.payload_json,'$.providerInstanceId')
+    AND json_extract(p.payload_json,'$.nativeThreadRef.nativeId') IS NOT NULL
+    AND json_extract(p.payload_json,'$.nativeThreadRef.strength') = 'strong'
+    AND json_extract(p.payload_json,'$.nativeThreadRef.driver') = json_extract(p.payload_json,'$.driver')
+    AND json_extract(p.payload_json,'$.driver') = json_extract(s.payload_json,'$.driver')
+    AND 'running' = (
+      SELECT v.status FROM orchestration_v2_projection_provider_turns v
+      WHERE v.provider_thread_id = p.provider_thread_id
+        AND v.run_attempt_id = json_extract(r.payload_json,'$.activeAttemptId')
+      ORDER BY v.ordinal DESC LIMIT 1
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM orchestration_v2_projection_turn_items i WHERE i.run_id = r.run_id
+        AND i.type = 'run_interrupt_request' AND i.status = 'completed'
+    )
+)
+SQL
+}
+
 sqlite_activity() {
-  local sqlite rule reason table predicate schema_query schema counts sql line index=0
+  local policy=$1 sqlite rule reason table predicate schema_query schema counts sql line index=0
+  local active_run="status IN ('queued','preparing','starting','running','waiting')"
+  local pending_item="status IN ('pending','running','waiting')"
+  local native_thread="EXISTS (
+    SELECT 1 FROM orchestration_v2_projection_provider_threads p
+    WHERE p.provider_thread_id = orchestration_v2_projection_runs.provider_thread_id
+      AND json_extract(p.payload_json,'$.nativeThreadRef.nativeId') IS NOT NULL
+  )"
   local rules=(
-    "runs|orchestration_v2_projection_runs|status IN ('queued','preparing','starting','running','waiting')"
+    "runs|orchestration_v2_projection_runs|$active_run"
     "provider_turns|orchestration_v2_projection_provider_turns|status IN ('queued','pending','starting','running','waiting')"
     "turn_items|orchestration_v2_projection_turn_items|type IN ('command_execution','dynamic_tool','subagent') AND status IN ('pending','running','waiting')"
     "subagents|orchestration_v2_projection_subagents|status IN ('queued','pending','starting','running','waiting')"
@@ -120,7 +167,17 @@ sqlite_activity() {
     "outbox|orchestration_v2_effect_outbox|status = 'running' OR (status = 'pending' AND (attempt_count = 0 OR available_at <= strftime('%Y-%m-%dT%H:%M:%fZ','now','+15 seconds')))"
     "workflow_runs|workflow_runs|ended_at IS NULL AND status IN ('queued','pending','starting','running')"
     "workflow_steps|workflow_steps|ended_at IS NULL AND status = 'running' AND kind NOT IN ('wait','sleep','queue')"
+    "secret_requests|orchestration_v2_projection_turn_items|type = 'secret_request' AND (json_extract(payload_json,'$.secretStatus') = 'pending' OR (json_extract(payload_json,'$.secretStatus') IS NULL AND status = 'pending'))"
   )
+  if [[ "$policy" == continue ]]; then
+    rules+=(
+      "in_flight_tools|orchestration_v2_projection_turn_items|type IN ('command_execution','dynamic_tool') AND $pending_item"
+      "restart_continuations|orchestration_v2_projection_runs|$active_run AND json_extract(payload_json,'$.restartContinuationOfRunId') IS NOT NULL"
+      "no_native_thread|orchestration_v2_projection_runs|$active_run"
+      "noncontinuable_runs|orchestration_v2_projection_runs|$active_run"
+    )
+  fi
+  local rule_count=${#rules[@]}
   if [[ ! -e "$state_db" && ! -L "$state_db" ]]; then
     local directory
     directory=$(dirname -- "$state_db")
@@ -138,11 +195,16 @@ sqlite_activity() {
     IFS='|' read -r reason table predicate <<< "$rule"
     schema_query+=" || EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='$table')"
   done
-  schema_query+=" || (SELECT count(*) = 2 FROM sqlite_master WHERE type='table' AND name IN ('orchestration_v2_projection_threads','orchestration_v2_projection_run_attempts'));"
+  schema_query+=" || (SELECT count(*) = 2 FROM sqlite_master WHERE type='table' AND name IN ('orchestration_v2_projection_threads','orchestration_v2_projection_run_attempts'))"
+  schema_query+=" || (SELECT count(*) = 5 FROM sqlite_master WHERE type='table' AND name IN (
+    'orchestration_v2_projection_threads','orchestration_v2_projection_provider_threads',
+    'orchestration_v2_projection_provider_sessions','orchestration_v2_projection_provider_turns',
+    'orchestration_v2_projection_turn_items'))"
+  schema_query+=" || EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='orchestration_v2_projection_provider_threads');"
   schema=$("$sqlite" "${sqlite_args[@]}" "PRAGMA query_only = ON; $schema_query" && printf .) || return 1
   [[ "$schema" == *$'\n.' ]] || return 1
   schema=${schema%$'\n.'}
-  [[ "$schema" =~ ^[01]{9}$ ]] || return 1
+  [[ "$schema" =~ ^[01]+$ && ${#schema} -eq $((rule_count + 3)) ]] || return 1
 
   # Use one read transaction for every count, and verify the table list in
   # that same snapshot in case a migration ran after the first query.
@@ -150,13 +212,33 @@ sqlite_activity() {
   for rule in "${rules[@]}"; do
     IFS='|' read -r reason table predicate <<< "$rule"
     if [[ "${schema:index:1}" == 1 ]]; then
-      if [[ "$reason" == provider_turns && "${schema:8:1}" == 1 ]]; then
+      if [[ "$reason" == provider_turns && "${schema:rule_count:1}" == 1 ]]; then
         # Deleting a thread can leave a running turn label on a cancelled attempt.
         predicate+=" AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_threads t
           JOIN orchestration_v2_projection_run_attempts a ON a.thread_id=t.thread_id
           WHERE t.thread_id=$table.thread_id AND a.attempt_id=$table.run_attempt_id
           AND t.deleted_at IS NOT NULL AND a.status='cancelled')"
       fi
+      case "$reason" in
+        in_flight_tools)
+          if [[ "${schema:0:1}" == 1 ]]; then
+            predicate+=" AND run_id IN (SELECT run_id FROM orchestration_v2_projection_runs WHERE $active_run)"
+          else
+            predicate+=" AND 0"
+          fi ;;
+        no_native_thread)
+          if [[ "${schema:rule_count+2:1}" == 1 ]]; then predicate+=" AND NOT ($native_thread)"; fi ;;
+        noncontinuable_runs)
+          if [[ "${schema:rule_count+2:1}" == 1 ]]; then
+            predicate+=" AND $native_thread"
+            # Require the live provider state used by RestartContinuation.ts.
+            if [[ "${schema:rule_count+1:1}" == 1 ]]; then
+              predicate+=" AND NOT ($(continuable_run_predicate))"
+            fi
+          else
+            predicate+=" AND 0"
+          fi ;;
+      esac
       sql+=" SELECT '$reason=' || count(*) FROM $table WHERE $predicate;"
     fi
     index=$((index + 1))
@@ -179,17 +261,70 @@ sqlite_activity() {
   } <<< "$counts"
 }
 
+effective_swap_policy() {
+  if [[ "$swap_policy" == idle || ( ! -e "$settings_path" && ! -L "$settings_path" ) ]]; then
+    printf '%s\n' "$swap_policy"
+    return
+  fi
+  local decision
+  decision=$(jq -sr '
+    if length != 1 or (.[0] | type != "object") then error("invalid settings") else
+      .[0] | if .continueThreadsAfterServerUpdate == false or
+        any((.projectSettingsOverrides // {})[]; .continueThreadsAfterServerUpdate == false)
+      then "idle" else "continue" end
+    end
+  ' "$settings_path" 2>/dev/null) || {
+    printf 'idle\n'
+    printf 'Using idle policy because continuation settings could not be read\n' >&2
+    return
+  }
+  printf '%s\n' "$decision"
+}
+
+voicebar_is_idle() {
+  [[ -e "$voicebar_state" || -L "$voicebar_state" ]] || return 0
+  jq -se 'length == 1 and (.[0] | type == "object" and .active == false and .phase == "idle")' \
+    "$voicebar_state" >/dev/null 2>&1
+}
+
+input_is_idle() {
+  local processes hid front_status=0
+  processes=$(ps -axo pid=,comm=) || return 1
+  any_target_running || return 0
+  hid=$(ioreg -c IOHIDSystem) || return 1
+  local hid_pattern='"HIDIdleTime"[[:blank:]]*=[[:blank:]]*(0|[1-9][0-9]{0,17})[[:space:]]'
+  [[ "$hid"$'\n' =~ $hid_pattern ]] || return 1
+  (( BASH_REMATCH[1] >= user_idle_min_sec * 1000000000 )) && return 0
+  is_target_frontmost || front_status=$?
+  [[ "$front_status" == 1 ]]
+}
+
 check_idle() {
-  local busy="" activity reason
+  local busy="" activity reason policy
+  if [[ "$swap_policy" != continue && "$swap_policy" != idle ]]; then
+    printf 'busy:swap_policy\n'
+    return 1
+  fi
+  if [[ "$swap_policy" == continue && ! "$user_idle_min_sec" =~ ^(0|[1-9][0-9]{0,8})$ ]]; then
+    printf 'busy:user_idle_setting\n'
+    return 1
+  fi
+  policy=$(effective_swap_policy)
   if [[ "$held_build" == false ]] && is_lock_held build; then busy+="build_lock,"; fi
   if [[ "$held_stage" == false ]] && is_lock_held stage; then busy+="stage_lock,"; fi
-  if activity=$(sqlite_activity); then
+  if activity=$(sqlite_activity "$policy"); then
     while IFS= read -r reason; do
-      if [[ -n "$reason" ]]; then busy+="$reason,"; fi
+      case "$policy:$reason" in
+        continue:runs=*|continue:provider_turns=*|continue:turn_items=*|continue:subagents=*)
+          printf 'continuable:%s\n' "$reason" >&2 ;;
+        *) if [[ -n "$reason" ]]; then busy+="$reason,"; fi ;;
+      esac
     done <<< "$activity"
   else
     busy+="sqlite_error,"
   fi
+  if ! voicebar_is_idle; then busy+="voicebar,"; fi
+  if [[ "$policy" == continue ]] && ! input_is_idle; then busy+="user_active,"; fi
   if [[ -n "$busy" ]]; then
     printf 'busy:%s\n' "${busy%,}"
     return 1
@@ -217,9 +352,9 @@ any_target_running() {
 
 is_target_frontmost() {
   local front info bundle pid_pattern='(^|[[:space:]])"?pid"?[[:space:]]*=[[:space:]]*([0-9]+)'
-  front=$(lsappinfo front 2>/dev/null) && [[ -n "$front" ]] || return 1
-  info=$(lsappinfo info -only pid -only name "$front" 2>/dev/null) || return 1
-  [[ "$info" =~ $pid_pattern ]] || return 1
+  front=$(lsappinfo front 2>/dev/null) && [[ -n "$front" ]] || return 2
+  info=$(lsappinfo info -only pid -only name "$front" 2>/dev/null) || return 2
+  [[ "$info" =~ $pid_pattern ]] || return 2
   local pid="${BASH_REMATCH[2]}"
   for bundle in "${target_bundles[@]}"; do
     if is_app_bundle_running "$bundle" "$pid"; then return 0; fi
@@ -395,7 +530,8 @@ schedule_swap() {
 EOF_PLIST
     for name in HOME PATH T3CODE_HOME T3_ZEN_STATE_DB T3_ZEN_APPLICATIONS_DIR T3_ZEN_UPDATER_CACHE_DIR \
       T3_ZEN_LOCK_DIR T3_ZEN_SWAP_LABEL T3_ZEN_SWAP_RUNTIME_DIR T3_ZEN_SWAP_POLL_SEC \
-      T3_ZEN_SWAP_QUIET_CHECKS T3_ZEN_QUIT_TIMEOUT_SEC T3_ZEN_BUILD_LOCK_TIMEOUT_SEC; do
+      T3_ZEN_SWAP_QUIET_CHECKS T3_ZEN_QUIT_TIMEOUT_SEC T3_ZEN_BUILD_LOCK_TIMEOUT_SEC \
+      T3_ZEN_SWAP_POLICY T3_ZEN_USER_IDLE_MIN_SEC; do
       if [[ -n "${!name-}" ]]; then
         printf '    <key>%s</key><string>%s</string>\n' "$name" "$(xml_escape "${!name}")"
       fi
@@ -405,7 +541,7 @@ EOF_PLIST
   mv -f -- "$plist_temp" "$plist_path"
   bootout_swap
   launchctl bootstrap "gui/$(id -u)" "$plist_path"
-  printf 'Scheduled idle-gated auto-restart for %s\n' "$stage_target"
+  printf 'Scheduled auto-restart for %s\n' "$stage_target"
 }
 
 build_fork() {

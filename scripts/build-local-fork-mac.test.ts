@@ -34,6 +34,34 @@ const activity = {
       ordinal: 0,
     },
   ],
+  threads: [
+    projection + "threads",
+    "055_OrchestrationV2.ts",
+    {
+      project_id: "project",
+      title: "fixture",
+      default_provider: "fixture",
+      runtime_mode: "full-access",
+      interaction_mode: "default",
+      created_at: "now",
+      updated_at: "now",
+    },
+  ],
+  provider_threads: [
+    projection + "provider_threads",
+    "055_OrchestrationV2.ts",
+    {
+      provider_thread_id: "provider-thread",
+      provider_session_id: "session",
+      provider: "fixture",
+      updated_at: "now",
+    },
+  ],
+  provider_sessions: [
+    projection + "provider_sessions",
+    "055_OrchestrationV2.ts",
+    { provider_session_id: "session", provider: "fixture", updated_at: "now" },
+  ],
   turn_items: [
     projection + "turn_items",
     "055_OrchestrationV2.ts",
@@ -136,6 +164,8 @@ async function fixture() {
     T3_ZEN_SWAP_RUNTIME_DIR: runtime,
     T3_ZEN_SWAP_POLL_SEC: "0.02",
     T3_ZEN_SWAP_QUIET_CHECKS: "4",
+    T3_ZEN_SWAP_POLICY: "idle",
+    T3_ZEN_USER_IDLE_MIN_SEC: "20",
     T3_ZEN_QUIT_TIMEOUT_SEC: "1",
     T3_ZEN_BUILD_LOCK_TIMEOUT_SEC: "3",
     T3_ZEN_BUILD_COMMAND: NodePath.join(bin, "fixture-build"),
@@ -155,6 +185,8 @@ async function fixture() {
     command("launchctl", 'printf "launchctl %s\\n" "$*" >> "$FIXTURE_EVENTS"\n'),
     command("osascript", 'printf "quit %s\\n" "$*" >> "$FIXTURE_EVENTS"\n'),
     command("open", 'printf "open %s\\n" "$*" >> "$FIXTURE_EVENTS"\n'),
+    command("ps", "exit 0\n"),
+    command("ioreg", "echo '    |   \"HIDIdleTime\" = 20000000000'\n"),
     NodeFSP.writeFile(events, ""),
   ]);
   const sqlite = (sql: string) =>
@@ -168,6 +200,8 @@ async function fixture() {
     bin,
     repo,
     database,
+    settings: NodePath.join(t3Home, "userdata", "settings.json"),
+    voicebarState: NodePath.join(home, ".local", "state", "voicebar", "state.json"),
     applications,
     installed,
     staged,
@@ -185,7 +219,9 @@ async function fixture() {
           const start = source.indexOf("CREATE TABLE " + table + " (");
           const end = source.indexOf("\n    )", start);
           if (start < 0 || end < 0) throw new Error("Missing SQLite migration for " + table);
-          return source.slice(start, end + "\n    )".length).replace(table, tableName(kind));
+          return source
+            .slice(start, end + "\n    )".length)
+            .replace("CREATE TABLE " + table, "CREATE TABLE IF NOT EXISTS " + tableName(kind));
         }),
       );
       sqlite(definitions.join(";\n"));
@@ -216,7 +252,7 @@ function insertRow(
     ...(!kind.startsWith("workflow_") ? { thread_id: "thread" } : {}),
     ...(!kind.startsWith("workflow_") ? { payload_json: "{}" } : {}),
     ...activity[kind][2],
-    status,
+    ...(kind !== "threads" ? { status } : {}),
     ...columns,
   };
   const values = Object.values(row).map((value) =>
@@ -354,6 +390,196 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("fork desktop i
   });
 });
 
+async function recordContinuableRun(test: Awaited<ReturnType<typeof fixture>>) {
+  await test.createSchema(
+    "runs",
+    "threads",
+    "provider_threads",
+    "provider_sessions",
+    "provider_turns",
+    "turn_items",
+  );
+  const provider = { providerInstanceId: "fixture" };
+  const driver = "fixture";
+  test.sqlite(
+    test.row("threads", "", { payload_json: JSON.stringify(provider) }) +
+      test.row("provider_sessions", "ready", {
+        payload_json: JSON.stringify({ ...provider, driver }),
+      }) +
+      test.row("provider_threads", "active", {
+        payload_json: JSON.stringify({
+          ...provider,
+          driver,
+          nativeThreadRef: { nativeId: "native", strength: "strong", driver },
+        }),
+      }) +
+      test.row("provider_turns", "running", { run_attempt_id: "attempt" }) +
+      test.row("runs", "running", {
+        provider_thread_id: "provider-thread",
+        payload_json: JSON.stringify({ ...provider, activeAttemptId: "attempt", startedAt: "now" }),
+      }),
+  );
+}
+
+describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+  "continuation-aware fork desktop idle check",
+  () => {
+    it("allows a recoverable run, delegated work and stale command rows by default", async () => {
+      await using test = await fixture();
+      delete test.env.T3_ZEN_SWAP_POLICY;
+      await recordContinuableRun(test);
+      await test.createSchema("subagents");
+      test.sqlite(
+        test.row("subagents", "running") +
+          test.row("turn_items", "running", {
+            type: "subagent",
+            run_id: "run",
+            turn_item_id: "child",
+          }) +
+          test.row("runs", "completed", { run_id: "old-run", ordinal: 1 }) +
+          test.row("turn_items", "running", { run_id: "old-run" }),
+      );
+      const result = test.run("--check-idle");
+      expect(result).toMatchObject({ status: 0, stdout: "idle\n" });
+      expect(result.stderr.trim().split("\n")).toEqual([
+        "continuable:runs=1",
+        "continuable:provider_turns=1",
+        "continuable:turn_items=2",
+        "continuable:subagents=1",
+      ]);
+    });
+
+    it("waits until active work has a recoverable provider turn and is outside a restart chain", async () => {
+      await using test = await fixture();
+      test.env.T3_ZEN_SWAP_POLICY = "continue";
+      await recordContinuableRun(test);
+      test.sqlite("UPDATE " + tableName("provider_turns") + " SET status='starting';");
+      expect(test.run("--check-idle")).toMatchObject({
+        status: 1,
+        stdout: "busy:noncontinuable_runs=1\n",
+      });
+      test.sqlite(
+        "UPDATE " +
+          tableName("provider_turns") +
+          " SET status='running';" +
+          "UPDATE " +
+          tableName("runs") +
+          " SET payload_json=json_set(payload_json,'$.restartContinuationOfRunId','previous');",
+      );
+      expect(test.run("--check-idle")).toMatchObject({
+        status: 1,
+        stdout: "busy:restart_continuations=1\n",
+      });
+    });
+
+    it("blocks until the native thread exists and live-side tools have finished", async () => {
+      await using test = await fixture();
+      test.env.T3_ZEN_SWAP_POLICY = "continue";
+      await recordContinuableRun(test);
+      test.sqlite(
+        "UPDATE " +
+          tableName("provider_threads") +
+          " SET payload_json=json_remove(payload_json,'$.nativeThreadRef.nativeId');" +
+          test.row("turn_items", "running", { run_id: "run" }) +
+          test.row("turn_items", "pending", {
+            type: "dynamic_tool",
+            run_id: "run",
+            turn_item_id: "dynamic",
+          }),
+      );
+      expect(test.run("--check-idle")).toMatchObject({
+        status: 1,
+        stdout: "busy:in_flight_tools=2,no_native_thread=1\n",
+      });
+      test.sqlite(
+        "UPDATE " +
+          tableName("provider_threads") +
+          " SET payload_json=json_set(payload_json,'$.nativeThreadRef.nativeId','native');" +
+          "UPDATE " +
+          tableName("turn_items") +
+          " SET status='completed';",
+      );
+      expect(test.run("--check-idle")).toMatchObject({ status: 0, stdout: "idle\n" });
+      test.sqlite("UPDATE " + tableName("runs") + " SET provider_thread_id=NULL;");
+      expect(test.run("--check-idle")).toMatchObject({
+        status: 1,
+        stdout: "busy:no_native_thread=1\n",
+      });
+    });
+
+    it("keeps approval, secret input, outbox, workflow and lock protections", async () => {
+      await using test = await fixture();
+      test.env.T3_ZEN_SWAP_POLICY = "continue";
+      await recordContinuableRun(test);
+      await test.createSchema("runtime_requests", "outbox", "workflow_runs", "workflow_steps");
+      test.sqlite(
+        test.row("runtime_requests", "pending") +
+          test.row("outbox", "pending") +
+          test.row("workflow_runs", "running") +
+          test.row("workflow_steps", "running") +
+          test.row("turn_items", "waiting", {
+            type: "secret_request",
+            payload_json: JSON.stringify({ secretStatus: "pending" }),
+          }),
+      );
+      await createLock(test.locks, "build", process.pid);
+      await createLock(test.locks, "stage", process.pid);
+      expect(test.run("--check-idle")).toMatchObject({
+        status: 1,
+        stdout:
+          "busy:build_lock,stage_lock,runtime_requests=1,outbox=1,workflow_runs=1,workflow_steps=1,secret_requests=1\n",
+      });
+    });
+
+    it.each([
+      JSON.stringify({ continueThreadsAfterServerUpdate: false }),
+      JSON.stringify({
+        projectSettingsOverrides: { project: { continueThreadsAfterServerUpdate: false } },
+      }),
+      "{",
+    ])(
+      "uses idle policy when continuation settings are disabled or unreadable (%s)",
+      async (config) => {
+        await using test = await fixture();
+        test.env.T3_ZEN_SWAP_POLICY = "continue";
+        await test.createSchema("runs");
+        test.sqlite(test.row("runs", "running"));
+        await NodeFSP.writeFile(test.settings, config);
+        expect(test.run("--check-idle")).toMatchObject({ status: 1, stdout: "busy:runs=1\n" });
+      },
+    );
+
+    it.each(["idle", "continue"])("protects VoiceBar under the %s policy", async (policy) => {
+      await using test = await fixture();
+      test.env.T3_ZEN_SWAP_POLICY = policy;
+      await NodeFSP.mkdir(NodePath.dirname(test.voicebarState), { recursive: true });
+      for (const state of [
+        { active: true, phase: "idle" },
+        { active: false, phase: "sending" },
+      ]) {
+        await NodeFSP.writeFile(test.voicebarState, JSON.stringify(state));
+        expect(test.run("--check-idle")).toMatchObject({ status: 1, stdout: "busy:voicebar\n" });
+      }
+      await NodeFSP.writeFile(test.voicebarState, JSON.stringify({ active: false, phase: "idle" }));
+      expect(test.run("--check-idle")).toMatchObject({ status: 0, stdout: "idle\n" });
+    });
+
+    it.each([false, true])(
+      "uses recent HID input only for the frontmost app (%s)",
+      async (frontmost) => {
+        await using test = await stageFixture(frontmost);
+        test.env.T3_ZEN_SWAP_POLICY = "continue";
+        expect(test.run("--check-idle")).toMatchObject({ status: 0, stdout: "idle\n" });
+        await test.command("ioreg", "echo '    |   \"HIDIdleTime\" = 19999999999'\n");
+        expect(test.run("--check-idle")).toMatchObject({
+          status: frontmost ? 1 : 0,
+          stdout: frontmost ? "busy:user_active\n" : "idle\n",
+        });
+      },
+    );
+  },
+);
+
 async function stageFixture(frontmost = false) {
   const test = await fixture();
   await test.createSchema("runs", "provider_turns");
@@ -400,6 +626,36 @@ async function readEvents(test: { events: string }) {
 }
 
 describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("staged fork desktop swap", () => {
+  it("swaps with a recoverable run active once there is a tool-free window", async () => {
+    await using test = await stageFixture();
+    test.env.T3_ZEN_SWAP_POLICY = "continue";
+    test.env.T3_ZEN_SWAP_QUIET_CHECKS = "2";
+    await recordContinuableRun(test);
+    await recordGracefulQuit(test);
+    test.sqlite(test.row("turn_items", "running", { run_id: "run" }));
+    await test.command(
+      "sleep",
+      [
+        '[[ "$1" == 0.02 ]] || exec /bin/sleep "$@"',
+        'printf "poll\\n" >> "$FIXTURE_EVENTS"',
+        'sqlite3 "$T3_ZEN_STATE_DB" "UPDATE ' +
+          tableName("turn_items") +
+          " SET status = 'completed'\"",
+      ].join("\n"),
+    );
+    const result = test.run("--run-staged-swap");
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr).toContain("busy:in_flight_tools=1");
+    expect(result.stderr).toContain("continuable:runs=1");
+    expect((await readEvents(test)).slice(0, 3)).toEqual([
+      "poll",
+      "poll",
+      expect.stringContaining("to quit"),
+    ]);
+    expect(await NodeFSP.readFile(NodePath.join(test.installed, "version"), "utf8")).toBe("new");
+    expect(test.sqlite("SELECT status FROM " + tableName("runs"))).toBe("running\n");
+  });
+
   it.each([false, true])(
     "waits through handoffs and preserves focus (frontmost: %s)",
     async (frontmost) => {
@@ -695,6 +951,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       expect(plist).toContain("<key>StandardErrorPath</key>");
       expect(plist).toContain(test.applications.replace("&", "&amp;"));
       expect(plist).toContain(test.database);
+      expect(plist).toContain("<key>T3_ZEN_SWAP_POLICY</key><string>idle</string>");
+      expect(plist).toContain("<key>T3_ZEN_USER_IDLE_MIN_SEC</key><string>20</string>");
 
       await createLock(test.locks, "swap", process.pid);
       const updated = test.run("--restart");
