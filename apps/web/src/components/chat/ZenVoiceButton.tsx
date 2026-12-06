@@ -1,5 +1,12 @@
 import { useGT } from "gt-react";
-import { LoaderCircleIcon, MicIcon, SquareIcon, XIcon } from "lucide-react";
+import {
+  CircleAlertIcon,
+  CircleCheckIcon,
+  LoaderCircleIcon,
+  MicIcon,
+  SquareIcon,
+  XIcon,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { isElectron } from "../../env";
@@ -25,11 +32,15 @@ type ZenVoiceDeliver<T> = (text: string, target: T) => Promise<string | null>;
 
 type ZenSpeechSession = { finish(): Promise<string>; cancel(): void };
 
+/** How long the "it arrived" check stays before the control quietly returns to idle. */
+const RECEIVED_MS = 2500;
+
 type Phase =
   | { readonly kind: "idle" }
   | { readonly kind: "starting" }
   | { readonly kind: "recording" }
   | { readonly kind: "finishing" }
+  | { readonly kind: "received" }
   | { readonly kind: "notice"; readonly text: string; readonly error: boolean };
 
 /**
@@ -53,6 +64,7 @@ export function ZenVoiceButton<T>({
     { readonly kind: "rest" } | { readonly kind: "thread"; readonly value: T } | null
   >(null);
   const mountedRef = useRef(false);
+  const receivedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Unmounting drops the recording or transcription in flight; nothing is delivered later.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Unmount must release the microphone: cancel the recording or transcription in flight so nothing is delivered later.
@@ -60,6 +72,7 @@ export function ZenVoiceButton<T>({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (receivedTimerRef.current) clearTimeout(receivedTimerRef.current);
       sessionRef.current?.cancel();
       sessionRef.current = null;
       targetRef.current = null;
@@ -69,6 +82,8 @@ export function ZenVoiceButton<T>({
   const notice = (text: string, error: boolean) => setPhase({ kind: "notice", text, error });
 
   const start = async () => {
+    if (receivedTimerRef.current) clearTimeout(receivedTimerRef.current);
+    receivedTimerRef.current = null;
     setPhase({ kind: "starting" });
     const gate = await getNagiGateState().catch(() => null);
     if (!mountedRef.current) return;
@@ -133,8 +148,16 @@ export function ZenVoiceButton<T>({
       refused = describe(error);
     }
     if (!mountedRef.current) return;
-    if (refused !== null) notice(refused, true);
-    else setPhase({ kind: "idle" });
+    if (refused !== null) {
+      notice(refused, true);
+      return;
+    }
+    // Delivery is silent elsewhere; show a clear "it arrived" check before going quiet again.
+    setPhase({ kind: "received" });
+    receivedTimerRef.current = setTimeout(() => {
+      receivedTimerRef.current = null;
+      if (mountedRef.current) setPhase({ kind: "idle" });
+    }, RECEIVED_MS);
   };
 
   const cancel = () => {
@@ -146,6 +169,8 @@ export function ZenVoiceButton<T>({
 
   const recording = phase.kind === "recording";
   const busy = phase.kind === "starting" || phase.kind === "finishing";
+  const received = phase.kind === "received";
+  const failed = phase.kind === "notice" && phase.error;
   const mainLabel = recording ? gt`Stop and send` : gt`Speak`;
   const cancelLabel = gt`Cancel recording`;
 
@@ -165,7 +190,9 @@ export function ZenVoiceButton<T>({
                 "inline-flex size-12 items-center justify-center rounded-full outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60",
                 recording
                   ? "bg-destructive text-white"
-                  : "bg-foreground text-background hover:opacity-90",
+                  : received
+                    ? "bg-success text-white"
+                    : "bg-foreground text-background hover:opacity-90",
               )}
             />
           }
@@ -175,6 +202,10 @@ export function ZenVoiceButton<T>({
             <LoaderCircleIcon className="size-5 animate-spin" />
           ) : recording ? (
             <SquareIcon className="size-5" />
+          ) : received ? (
+            <CircleCheckIcon className="size-6" />
+          ) : failed ? (
+            <CircleAlertIcon className="size-5" />
           ) : (
             <MicIcon className="size-5" />
           )}
@@ -207,9 +238,11 @@ export function ZenVoiceButton<T>({
           ? gt`Listening, click again to send`
           : phase.kind === "finishing"
             ? gt`Transcribing`
-            : phase.kind === "notice"
-              ? phase.text
-              : null}
+            : received
+              ? gt`Received`
+              : phase.kind === "notice"
+                ? phase.text
+                : null}
       </p>
     </div>
   );

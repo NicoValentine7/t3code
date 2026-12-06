@@ -12,7 +12,9 @@ import {
   TriangleAlertIcon,
   type LucideIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+
+import { isElectron } from "../../env";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { cn } from "~/lib/utils";
@@ -82,15 +84,76 @@ export function NagiGateSwitch() {
   );
 }
 
+/** Remaining rest time as mm:ss (h:mm:ss past an hour), or null when the rest has no end. */
+function formatRestRemaining(until: string | undefined, now: number): string | null {
+  if (!until) return null;
+  const end = Date.parse(until);
+  if (Number.isNaN(end)) return null;
+  const total = Math.max(0, Math.ceil((end - now) / 1000));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+}
+
+function useNow(enabled: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A wall-clock tick drives the countdown; it is an external time source, not derived state.
+  useEffect(() => {
+    if (!enabled) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [enabled]);
+  return now;
+}
+
+/**
+ * Rest screen. The whole surface drags the window (it covers the titlebar), the exit sits
+ * alone top-right so there is always a way back, and the mic stays alone in the middle.
+ */
 export function NagiWriteOnlyGate() {
   const gt = useGT();
+  const gate = useNagiGateState();
+  const [, setMode] = useNagiGateMode();
+  const now = useNow(Boolean(gate?.until));
+  const remaining = formatRestRemaining(gate?.until, now);
+  const exitLabel = gt`End rest and return to normal`;
   return (
     <div
       role="main"
       aria-label={gt`Resting`}
-      className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-6 bg-background px-4"
+      className={cn(
+        "fixed inset-0 z-50 flex flex-col items-center justify-center gap-6 bg-background px-4",
+        isElectron && "drag-region",
+      )}
     >
-      <MoonIcon aria-hidden className="size-8 text-muted-foreground" />
+      <div className="absolute top-3 right-3">
+        <SharedTooltipTrigger
+          render={
+            <button
+              type="button"
+              aria-label={exitLabel}
+              onClick={() => setMode("active")}
+              className="inline-flex size-10 items-center justify-center rounded-full text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            />
+          }
+          label={exitLabel}
+        >
+          <SunIcon className="size-5" />
+        </SharedTooltipTrigger>
+      </div>
+      <div className="flex flex-col items-center gap-2 text-muted-foreground">
+        <MoonIcon aria-hidden className="size-8" />
+        {remaining ? (
+          <SharedTooltipTrigger
+            render={<span className="text-lg tabular-nums" />}
+            label={gt`Rest time left`}
+          >
+            {remaining}
+          </SharedTooltipTrigger>
+        ) : null}
+      </div>
       {zenVoiceSupported ? (
         <ZenVoiceButton
           prepare={() => ({ ok: true, target: null })}
