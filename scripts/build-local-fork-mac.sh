@@ -8,7 +8,8 @@ swap_policy=${T3_ZEN_SWAP_POLICY:-continue}
 user_idle_min_sec=${T3_ZEN_USER_IDLE_MIN_SEC:-20}
 state_db=${T3_ZEN_STATE_DB:-"$t3code_home/userdata/statev2.sqlite"}
 applications_dir=${T3_ZEN_APPLICATIONS_DIR:-"$HOME/Applications"}
-updater_cache_dir=${T3_ZEN_UPDATER_CACHE_DIR:-"$HOME/Library/Caches/t3code-updater"}
+stage_dir=${T3_ZEN_STAGE_DIR:-"$HOME/.local/state/mac-app-updates/stage.noindex"}
+updater_cache_dir=${T3_ZEN_UPDATER_CACHE_DIR:-"$HOME/Library/Caches/nagi-t3-updater"}
 lock_root=${T3_ZEN_LOCK_DIR:-/tmp/com.fukuda.t3-zen-locks}
 swap_label=${T3_ZEN_SWAP_LABEL:-com.fukuda.swap-t3-zen}
 swap_runtime_dir=${T3_ZEN_SWAP_RUNTIME_DIR:-/tmp}
@@ -16,18 +17,18 @@ swap_poll_sec=${T3_ZEN_SWAP_POLL_SEC:-2}
 swap_quiet_checks=${T3_ZEN_SWAP_QUIET_CHECKS:-4}
 quit_timeout_sec=${T3_ZEN_QUIT_TIMEOUT_SEC:-60}
 build_lock_timeout_sec=${T3_ZEN_BUILD_LOCK_TIMEOUT_SEC:-1800}
+lsregister_bin=${T3_ZEN_LSREGISTER:-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister}
 
-install_target="$applications_dir/T3 Zen.app"
-legacy_fork="$applications_dir/T3 Code Fork.app"
-legacy_custom="$applications_dir/T3 Code Custom.app"
-stage_target="$applications_dir/T3 Zen (Next).app"
-manual_stage="$applications_dir/.T3 Zen (Next).no-restart"
-stage_temp="$applications_dir/.T3 Zen (Staging.$$).app"
+install_target="$applications_dir/Nagi T3.app"
+legacy_zen="$applications_dir/T3 Zen.app"
+stage_target="$stage_dir/Nagi T3 (Next).app"
+manual_stage="$stage_dir/.Nagi T3 (Next).no-restart"
+stage_temp="$stage_dir/.Nagi T3 (Staging.$$).app"
 target_bundles=(
-  "$install_target" "$legacy_fork" "$legacy_custom" "$applications_dir/T3 Code (Beta).app"
+  "$install_target" "$legacy_zen"
 )
 if [[ "$applications_dir" != /Applications ]]; then
-  target_bundles+=("/Applications/T3 Code (Beta).app" "/Applications/T3 Zen.app")
+  target_bundles+=("/Applications/Nagi T3.app")
 fi
 
 held_build=false
@@ -342,6 +343,25 @@ is_app_bundle_running() {
   return 1
 }
 
+fallback_running() {
+  local pid executable
+  while read -r pid executable; do
+    case "$executable" in
+      */"T3 Code (Beta).app/Contents/"*|*/"T3 Code.app/Contents/"*) return 0 ;;
+    esac
+  done <<< "$processes"
+  return 1
+}
+
+launch_installed() {
+  processes=$(ps -axo pid=,comm=) || return 1
+  if fallback_running; then
+    printf 'Installed fork without launching while T3 Code is running: %s\n' "$install_target"
+    return 0
+  fi
+  open "$@" -a "$install_target"
+}
+
 any_target_running() {
   local bundle
   for bundle in "${target_bundles[@]}"; do
@@ -365,8 +385,9 @@ is_target_frontmost() {
 replace_bundle() (
   trap '' TERM INT HUP
   local source=$1 target=$2 backup=""
+  mkdir -p -- "${target%/*}" "$stage_dir" || return 1
   if [[ -e "$target" || -L "$target" ]]; then
-    backup=$(mktemp -d "$applications_dir/.T3 Zen (Previous).XXXXXX") || return 1
+    backup=$(mktemp -d "$stage_dir/previous.XXXXXX") || return 1
     if ! mv -- "$target" "$backup/"; then
       rmdir -- "$backup"
       return 1
@@ -382,6 +403,18 @@ replace_bundle() (
   fi
   if [[ -n "$backup" ]]; then rm -rf -- "$backup"; fi
 )
+
+remove_legacy_bundles() {
+  local bundle
+  for bundle in "$legacy_zen"; do
+    if [[ -e "$bundle" || -L "$bundle" ]]; then
+      if [[ -x "$lsregister_bin" ]]; then
+        "$lsregister_bin" -u "$bundle" >/dev/null 2>&1 || true
+      fi
+      rm -rf -- "$bundle" || return 1
+    fi
+  done
+}
 
 bootout_swap() {
   launchctl bootout "gui/$(id -u)/$swap_label" >/dev/null 2>&1 || true
@@ -413,7 +446,7 @@ attempt_staged_swap() {
   if [[ ! -d "$stage_target" || -e "$manual_stage" ]]; then finish_swap 0; fi
 
   if ! processes=$(ps -axo pid=,comm=); then
-    printf 'Could not inspect T3 Zen bundle processes; keeping staged app\n' >&2
+    printf 'Could not inspect Nagi T3 bundle processes; keeping staged app\n' >&2
   elif any_target_running && (( quiet_count < swap_quiet_checks )); then
     # A bundle launched since the idle poll also needs the full quiet window.
     :
@@ -433,21 +466,21 @@ attempt_staged_swap() {
       done
       while ! processes=$(ps -axo pid=,comm=) || any_target_running; do
         if (( SECONDS >= deadline )); then
-          printf 'Timed out waiting for T3 Zen to quit cleanly; keeping staged app at %s\n' "$stage_target" >&2
+          printf 'Timed out waiting for Nagi T3 to quit cleanly; keeping staged app at %s\n' "$stage_target" >&2
           finish_swap 1
         fi
         sleep 0.2
       done
-      if ! replace_bundle "$stage_target" "$install_target" || ! rm -rf -- "$legacy_fork"; then
-        printf 'T3 Zen bundle replacement failed\n' >&2
+      if ! replace_bundle "$stage_target" "$install_target" || ! remove_legacy_bundles; then
+        printf 'Nagi T3 bundle replacement failed\n' >&2
         finish_swap 1
       fi
       if [[ "$was_frontmost" == true ]]; then
-        open -a "$install_target" || finish_swap 1
+        launch_installed || finish_swap 1
       else
-        open -g -a "$install_target" || finish_swap 1
+        launch_installed -g || finish_swap 1
       fi
-      printf 'Installed and relaunched fork: %s\n' "$install_target"
+      printf 'Installed fork: %s\n' "$install_target"
       finish_swap 0
     fi
     printf '%s\n' "$idle" >&2
@@ -528,10 +561,11 @@ schedule_swap() {
   <key>EnvironmentVariables</key>
   <dict>
 EOF_PLIST
-    for name in HOME PATH T3CODE_HOME T3_ZEN_STATE_DB T3_ZEN_APPLICATIONS_DIR T3_ZEN_UPDATER_CACHE_DIR \
-      T3_ZEN_LOCK_DIR T3_ZEN_SWAP_LABEL T3_ZEN_SWAP_RUNTIME_DIR T3_ZEN_SWAP_POLL_SEC \
-      T3_ZEN_SWAP_QUIET_CHECKS T3_ZEN_QUIT_TIMEOUT_SEC T3_ZEN_BUILD_LOCK_TIMEOUT_SEC \
-      T3_ZEN_SWAP_POLICY T3_ZEN_USER_IDLE_MIN_SEC; do
+    for name in HOME PATH T3CODE_HOME T3_ZEN_STATE_DB T3_ZEN_APPLICATIONS_DIR T3_ZEN_STAGE_DIR \
+      T3_ZEN_UPDATER_CACHE_DIR T3_ZEN_LOCK_DIR T3_ZEN_SWAP_LABEL T3_ZEN_SWAP_RUNTIME_DIR \
+      T3_ZEN_SWAP_POLL_SEC T3_ZEN_SWAP_QUIET_CHECKS T3_ZEN_QUIT_TIMEOUT_SEC \
+      T3_ZEN_BUILD_LOCK_TIMEOUT_SEC T3_ZEN_SWAP_POLICY T3_ZEN_USER_IDLE_MIN_SEC \
+      T3_ZEN_LSREGISTER; do
       if [[ -n "${!name-}" ]]; then
         printf '    <key>%s</key><string>%s</string>\n' "$name" "$(xml_escape "${!name}")"
       fi
@@ -556,8 +590,8 @@ build_fork() {
     printf 'Could not acquire the build lock within %s seconds\n' "$build_lock_timeout_sec" >&2
     return 1
   fi
-  mkdir -p release
-  output=$(mktemp -d "$PWD/release/local-fork.XXXXXX")
+  mkdir -p release.noindex
+  output=$(mktemp -d "$PWD/release.noindex/local-fork.XXXXXX")
   # The override is an executable that receives the output directory as its first argument.
   if [[ -n "${T3_ZEN_BUILD_COMMAND:-}" ]]; then
     "$T3_ZEN_BUILD_COMMAND" "$output"
@@ -569,8 +603,8 @@ build_fork() {
   archives=("$output"/*.zip)
   [[ ${#archives[@]} == 1 ]] || { echo "Expected one desktop archive in $output" >&2; return 1; }
   ditto -x -k "${archives[0]}" "$output"
-  built_app="$output/T3 Zen.app"
-  [[ -d "$built_app" ]] || { echo "Expected T3 Zen.app in $output" >&2; return 1; }
+  built_app="$output/Nagi T3.app"
+  [[ -d "$built_app" ]] || { echo "Expected Nagi T3.app in $output" >&2; return 1; }
   config="$built_app/Contents/Resources/app-update.yml"
   for entry in 'provider: github' 'owner: pingdotgg' 'repo: t3code'; do
     grep -Fxq "$entry" "$config" || { echo "Unexpected update feed in $config" >&2; return 1; }
@@ -579,12 +613,12 @@ build_fork() {
   # Electron resolves its helper relative to the packaged CFBundleName.
   plist="$built_app/Contents/Info.plist"
   plist_buddy=$(command -v PlistBuddy || printf '%s\n' /usr/libexec/PlistBuddy)
-  "$plist_buddy" -c "Set :CFBundleDisplayName T3 Zen" "$plist" 2>/dev/null \
-    || "$plist_buddy" -c "Add :CFBundleDisplayName string T3 Zen" "$plist"
+  "$plist_buddy" -c "Set :CFBundleDisplayName Nagi T3" "$plist" 2>/dev/null \
+    || "$plist_buddy" -c "Add :CFBundleDisplayName string Nagi T3" "$plist"
   bundle_name=$("$plist_buddy" -c "Print :CFBundleName" "$plist")
-  [[ "$bundle_name" == "T3 Zen" ]] \
+  [[ "$bundle_name" == "Nagi T3" ]] \
     || { echo "Unexpected CFBundleName '$bundle_name' in $built_app" >&2; return 1; }
-  helper="$built_app/Contents/Frameworks/T3 Zen Helper.app/Contents/MacOS/T3 Zen Helper"
+  helper="$built_app/Contents/Frameworks/Nagi T3 Helper.app/Contents/MacOS/Nagi T3 Helper"
   [[ -x "$helper" ]] || { echo "Missing executable helper: $helper" >&2; return 1; }
   "$plist_buddy" -c "Delete :CFBundleIconName" "$plist" 2>/dev/null || true
   "$plist_buddy" -c "Set :CFBundleIconFile icon.icns" "$plist" 2>/dev/null \
@@ -599,12 +633,12 @@ build_fork() {
   codesign --verify --deep --strict "$built_app" \
     || { echo "Signature check failed for $built_app" >&2; return 1; }
 
-  for old in "$PWD"/release/local-fork.*; do
+  for old in "$PWD"/release.noindex/local-fork.*; do
     if [[ "$old" != "$output" ]]; then rm -rf -- "$old"; fi
   done
   rm -rf -- "$updater_cache_dir"
 
-  mkdir -p -- "$applications_dir"
+  mkdir -p -- "$applications_dir" "$stage_dir"
   cleanup_stage_temp=true
   rm -rf -- "$stage_temp"
   ditto "$built_app" "$stage_temp"
@@ -624,12 +658,12 @@ build_fork() {
     fi
   else
     replace_bundle "$stage_temp" "$install_target"
-    rm -rf -- "$stage_target" "$legacy_fork"
+    remove_legacy_bundles
+    rm -rf -- "$stage_target"
     rm -f -- "$manual_stage"
     printf 'Installed fork: %s\n' "$install_target"
     if [[ "$auto_restart" == true ]]; then
-      open -a "$install_target"
-      printf 'Launched fork: %s\n' "$install_target"
+      launch_installed
     fi
   fi
   printf 'Built fork: %s\n' "$built_app"

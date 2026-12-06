@@ -2,7 +2,7 @@ const NIGHTLY_SERVER_VERSION_PATTERN = /^[^-+]+-(?:nightly|preview)\.\d{8}\.\d+$
 
 export function resolveZenDisplayName(development: boolean): string {
   // oxlint-disable-next-line t3code/no-untranslated-copy -- fixed desktop product names for the window title
-  return development ? "T3 Zen (Dev)" : "T3 Zen";
+  return development ? "Nagi T3 (Dev)" : "Nagi T3";
 }
 
 export function resolveHostedAppChannelLabel(channel: string | null | undefined): string | null {

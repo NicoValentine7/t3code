@@ -482,7 +482,7 @@ describe("DesktopWindow", () => {
           assert.equal(yield* Ref.get(createCount), 3);
           assert.deepEqual(
             createdWindowOptions.map(({ title }) => title),
-            ["T3 Zen (Dev)", "T3 Zen (Dev)", "T3 Zen (Dev)"],
+            ["Nagi T3 (Dev)", "Nagi T3 (Dev)", "Nagi T3 (Dev)"],
           );
         }).pipe(Effect.provide(layer));
       }),

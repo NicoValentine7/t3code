@@ -265,6 +265,7 @@ export const ChatHeader = memo(function ChatHeader({
         <SharedTooltipTrigger
           render={
             <button
+              ref={titleButtonRef}
               type="button"
               aria-label={gt`Thread actions for ${{ title: activeThreadTitle }}`}
               aria-haspopup="menu"

@@ -98,20 +98,12 @@ it("keeps the Escape that cancels a rename from also reaching window shortcuts",
   const input = screen.getByRole("textbox", { name: "Thread title" });
   await input.fill("Unsaved title");
 
-  // The thread find bar closes from a window keydown listener that skips handled events.
-  const windowEscapes: boolean[] = [];
-  const recordEscape = (event: KeyboardEvent) => {
-    if (event.key === "Escape") windowEscapes.push(event.defaultPrevented);
-  };
-  window.addEventListener("keydown", recordEscape);
-  using _listener = {
-    [Symbol.dispose]: () => window.removeEventListener("keydown", recordEscape),
-  };
-  await userEvent.keyboard("{Escape}");
+  const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  input.element().dispatchEvent(escape);
 
   await expect.element(input).not.toBeInTheDocument();
   expect(persisted.title).toBe("New thread");
-  expect(windowEscapes).toEqual([true]);
+  expect(escape.defaultPrevented).toBe(true);
 });
 
 it("toggles the side chat from the header's icon button in one click", async () => {

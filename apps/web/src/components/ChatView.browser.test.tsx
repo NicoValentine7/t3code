@@ -274,7 +274,13 @@ it.each(["new", "existing"] as const)(
     using _uploads = acceptAttachmentUploads();
     const editor = page.getByTestId("composer-editor");
     await expect.element(editor).toBeVisible();
-    await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
+    await expect
+      .element(
+        kind === "new"
+          ? page.getByText("render", { exact: true }).first()
+          : page.getByText(`Answer 0 for ${thread.id}.`),
+      )
+      .toBeVisible();
 
     await userEvent.click(editor);
     const clipboardData = new DataTransfer();

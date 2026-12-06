@@ -70,6 +70,10 @@ describe("DesktopEnvironment", () => {
 
       assert.equal(development.stateDir, "/Users/alice/.t3/dev");
       assert.equal(production.stateDir, "/Users/alice/.t3/userdata");
+      assert.equal(development.displayName, "Nagi T3 (Dev)");
+      assert.equal(production.displayName, "Nagi T3");
+      assert.equal(development.appUserModelId, "com.fukuda.nagi-t3.dev");
+      assert.equal(production.appUserModelId, "com.fukuda.nagi-t3");
     }),
   );
 });

@@ -31,6 +31,8 @@ export class DesktopUserDataInitializationError extends Schema.TaggedError<Deskt
   }
 }
 
+const SAFE_V2_PROFILE_FILES = ["Local State", "Preferences"] as const;
+
 export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPath")(
   function* (input: {
     readonly appDataDirectory: string;
@@ -39,11 +41,11 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
   }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const names = input.isDevelopment
-      ? { current: "t3code-dev", legacy: "T3 Code (Dev)" }
-      : { current: "t3code-v2", legacy: "T3 Code (Alpha)" };
-    const destinationPath = path.join(input.appDataDirectory, names.current);
-    const legacyPath = path.join(input.appDataDirectory, names.legacy);
+    const destinationPath = path.join(
+      input.appDataDirectory,
+      input.isDevelopment ? "nagi-t3-dev" : "nagi-t3",
+    );
+    const legacyPath = path.join(input.appDataDirectory, "T3 Code (Alpha)");
     const inspect = (resourcePath: string) =>
       fs
         .exists(resourcePath)
@@ -52,8 +54,47 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
             DesktopUserDataInitializationError.fromFileSystem(cause, "inspect", resourcePath),
           ),
         );
+    const copyFileOnce = Effect.fnUntraced(function* (sourceFile: string, targetFile: string) {
+      const contents = yield* fs
+        .readFileString(sourceFile)
+        .pipe(
+          Effect.mapError((cause) =>
+            DesktopUserDataInitializationError.fromFileSystem(cause, "read", sourceFile),
+          ),
+        );
+      yield* fs
+        .makeDirectory(destinationPath, { recursive: true })
+        .pipe(
+          Effect.mapError((cause) =>
+            DesktopUserDataInitializationError.fromFileSystem(
+              cause,
+              "create-directory",
+              destinationPath,
+            ),
+          ),
+        );
+      yield* fs.writeFileString(targetFile, contents, { flag: "wx" }).pipe(
+        Effect.catchIf(
+          (error) => error.reason._tag === "AlreadyExists",
+          () => Effect.void,
+        ),
+        Effect.mapError((cause) =>
+          DesktopUserDataInitializationError.fromFileSystem(cause, "write", targetFile),
+        ),
+      );
+    });
     if (input.isDevelopment) {
-      return (yield* inspect(legacyPath)) ? legacyPath : destinationPath;
+      return destinationPath;
+    }
+    const v2Path = path.join(input.appDataDirectory, "t3code-v2");
+    if (!(yield* inspect(destinationPath)) && (yield* inspect(v2Path))) {
+      // Copy plain Chromium preferences once; Singleton* and database directories belong to T3 Code.
+      for (const fileName of SAFE_V2_PROFILE_FILES) {
+        const sourceFile = path.join(v2Path, fileName);
+        if (yield* inspect(sourceFile)) {
+          yield* copyFileOnce(sourceFile, path.join(destinationPath, fileName));
+        }
+      }
     }
     // Chromium databases require their own profile for each running version.
     if (input.platform !== "win32") return destinationPath;
@@ -65,33 +106,7 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
       : path.join(input.appDataDirectory, "t3code", "Local State");
     if (!(yield* inspect(sourceState))) return destinationPath;
     // Windows safeStorage keys live here. Copy only these preferences, never locked databases.
-    const state = yield* fs
-      .readFileString(sourceState)
-      .pipe(
-        Effect.mapError((cause) =>
-          DesktopUserDataInitializationError.fromFileSystem(cause, "read", sourceState),
-        ),
-      );
-    yield* fs
-      .makeDirectory(destinationPath, { recursive: true })
-      .pipe(
-        Effect.mapError((cause) =>
-          DesktopUserDataInitializationError.fromFileSystem(
-            cause,
-            "create-directory",
-            destinationPath,
-          ),
-        ),
-      );
-    yield* fs.writeFileString(destinationState, state, { flag: "wx" }).pipe(
-      Effect.catchIf(
-        (error) => error.reason._tag === "AlreadyExists",
-        () => Effect.void,
-      ),
-      Effect.mapError((cause) =>
-        DesktopUserDataInitializationError.fromFileSystem(cause, "write", destinationState),
-      ),
-    );
+    yield* copyFileOnce(sourceState, destinationState);
     return destinationPath;
   },
 );

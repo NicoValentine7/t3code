@@ -145,11 +145,13 @@ async function fixture() {
   const t3Home = NodePath.join(root, "t3 home");
   const database = NodePath.join(t3Home, "userdata", "statev2.sqlite");
   const applications = NodePath.join(root, "Applications & Fixtures");
-  const installed = NodePath.join(applications, "T3 Zen.app");
-  const staged = NodePath.join(applications, "T3 Zen (Next).app");
+  const stageDir = NodePath.join(root, "stage.noindex");
+  const installed = NodePath.join(applications, "Nagi T3.app");
+  const staged = NodePath.join(stageDir, "Nagi T3 (Next).app");
   const locks = NodePath.join(root, "locks");
   const runtime = NodePath.join(root, "runtime");
   const events = NodePath.join(root, "events");
+  const lsregisterEvents = NodePath.join(root, "lsregister-events");
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     BASH_ENV: "",
@@ -158,6 +160,7 @@ async function fixture() {
     T3CODE_HOME: t3Home,
     T3_ZEN_STATE_DB: database,
     T3_ZEN_APPLICATIONS_DIR: applications,
+    T3_ZEN_STAGE_DIR: stageDir,
     T3_ZEN_UPDATER_CACHE_DIR: NodePath.join(root, "cache"),
     T3_ZEN_LOCK_DIR: locks,
     T3_ZEN_SWAP_LABEL: "local.fixture.swap-t3-zen",
@@ -169,15 +172,21 @@ async function fixture() {
     T3_ZEN_QUIT_TIMEOUT_SEC: "1",
     T3_ZEN_BUILD_LOCK_TIMEOUT_SEC: "3",
     T3_ZEN_BUILD_COMMAND: NodePath.join(bin, "fixture-build"),
+    T3_ZEN_LSREGISTER: NodePath.join(bin, "lsregister"),
     FIXTURE_EVENTS: events,
     FIXTURE_ROOT: root,
   };
   const command = (name: string, body: string) =>
     NodeFSP.writeFile(NodePath.join(bin, name), "#!/bin/bash\nset -eu\n" + body, { mode: 0o755 });
   await Promise.all(
-    [bin, home, NodePath.dirname(database), NodePath.dirname(copiedScript), applications].map(
-      (path) => NodeFSP.mkdir(path, { recursive: true }),
-    ),
+    [
+      bin,
+      home,
+      NodePath.dirname(database),
+      NodePath.dirname(copiedScript),
+      applications,
+      stageDir,
+    ].map((path) => NodeFSP.mkdir(path, { recursive: true })),
   );
   await Promise.all([
     NodeFSP.copyFile(script, copiedScript),
@@ -185,9 +194,11 @@ async function fixture() {
     command("launchctl", 'printf "launchctl %s\\n" "$*" >> "$FIXTURE_EVENTS"\n'),
     command("osascript", 'printf "quit %s\\n" "$*" >> "$FIXTURE_EVENTS"\n'),
     command("open", 'printf "open %s\\n" "$*" >> "$FIXTURE_EVENTS"\n'),
+    command("lsregister", 'printf "%s\\n" "$*" >> "$FIXTURE_ROOT/lsregister-events"\n'),
     command("ps", "exit 0\n"),
     command("ioreg", "echo '    |   \"HIDIdleTime\" = 20000000000'\n"),
     NodeFSP.writeFile(events, ""),
+    NodeFSP.writeFile(lsregisterEvents, ""),
   ]);
   const sqlite = (sql: string) =>
     NodeChildProcess.execFileSync("sqlite3", ["-init", "/dev/null", "-bail", database, sql], {
@@ -203,11 +214,13 @@ async function fixture() {
     settings: NodePath.join(t3Home, "userdata", "settings.json"),
     voicebarState: NodePath.join(home, ".local", "state", "voicebar", "state.json"),
     applications,
+    stageDir,
     installed,
     staged,
     locks,
     runtime,
     events,
+    lsregisterEvents,
     env,
     command,
     sqlite,
@@ -583,18 +596,20 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
 async function stageFixture(frontmost = false) {
   const test = await fixture();
   await test.createSchema("runs", "provider_turns");
-  const legacy = NodePath.join(test.applications, "T3 Code Fork.app");
+  const legacy = NodePath.join(test.applications, "T3 Zen.app");
   // A live helper alone still belongs to the bundle. The other process has
   // the bundle path only as an argument and must never be treated as the app.
   const processList = NodePath.join(test.root, "processes");
   await Promise.all([
-    ...[test.installed, test.staged, legacy].map((path) => NodeFSP.mkdir(path)),
+    ...[test.installed, test.staged, legacy].map((path) =>
+      NodeFSP.mkdir(path, { recursive: true }),
+    ),
     NodeFSP.writeFile(
       processList,
       [
         "42 " +
           test.installed +
-          "/Contents/Frameworks/T3 Zen Helper.app/Contents/MacOS/T3 Zen Helper",
+          "/Contents/Frameworks/Nagi T3 Helper.app/Contents/MacOS/Nagi T3 Helper",
         "43 /bin/bash " + legacy + "/Contents/MacOS/legacy",
         "",
       ].join("\n"),
@@ -749,7 +764,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("staged fork de
     const result = test.run("--run-staged-swap");
     expect(result.status, result.stderr).toBe(1);
     expect(result.stderr).toContain(
-      "Timed out waiting for T3 Zen to quit cleanly; keeping staged app",
+      "Timed out waiting for Nagi T3 to quit cleanly; keeping staged app",
     );
     expect(await readEvents(test)).toEqual([
       expect.stringContaining('tell application "' + test.installed + '" to quit'),
@@ -799,23 +814,23 @@ async function mockBuild(test: Awaited<ReturnType<typeof fixture>>) {
     ),
     test.command(
       "PlistBuddy",
-      'if [[ "$2" == "Print :CFBundleName" ]]; then printf "%s\\n" "${FIXTURE_BUNDLE_NAME:-T3 Zen}"; fi',
+      'if [[ "$2" == "Print :CFBundleName" ]]; then printf "%s\\n" "${FIXTURE_BUNDLE_NAME:-Nagi T3}"; fi',
     ),
     test.command("codesign", "exit 0"),
     test.command(
       "ditto",
       [
         'if [[ "$1" == -x ]]; then',
-        '  app="$4/T3 Zen.app/Contents"',
-        '  mkdir -p "$app/Resources" "$app/Frameworks/T3 Zen Helper.app/Contents/MacOS"',
+        '  app="$4/Nagi T3.app/Contents"',
+        '  mkdir -p "$app/Resources" "$app/Frameworks/Nagi T3 Helper.app/Contents/MacOS"',
         '  printf "provider: github\\nowner: pingdotgg\\nrepo: t3code\\n" > "$app/Resources/app-update.yml"',
-        '  printf "%s" "${FIXTURE_BUILD_ID:-build}" > "$4/T3 Zen.app/version"',
+        '  printf "%s" "${FIXTURE_BUILD_ID:-build}" > "$4/Nagi T3.app/version"',
         '  if [[ "${FIXTURE_SKIP_HELPER:-}" != true ]]; then',
-        '    touch "$app/Frameworks/T3 Zen Helper.app/Contents/MacOS/T3 Zen Helper"',
-        '    chmod +x "$app/Frameworks/T3 Zen Helper.app/Contents/MacOS/T3 Zen Helper"',
+        '    touch "$app/Frameworks/Nagi T3 Helper.app/Contents/MacOS/Nagi T3 Helper"',
+        '    chmod +x "$app/Frameworks/Nagi T3 Helper.app/Contents/MacOS/Nagi T3 Helper"',
         "  fi",
         "else",
-        '  [[ "$2" == "$T3_ZEN_APPLICATIONS_DIR/.T3 Zen (Staging."*").app" ]] || exit 93',
+        '  [[ "$2" == "$T3_ZEN_STAGE_DIR/.Nagi T3 (Staging."*").app" ]] || exit 93',
         '  cp -R "$1" "$2"',
         "fi",
       ].join("\n"),
@@ -841,24 +856,44 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       expect(await NodeFSP.readdir(test.applications)).toEqual([]);
     });
 
-    it("stages while the legacy Beta binary runs and waits for it to quit", async () => {
+    it("stages while legacy T3 Zen runs, removes and unregisters it on swap, and never quits T3 Code (Beta)", async () => {
       await using test = await stageFixture(true);
       await mockBuild(test);
+      const legacyZen = NodePath.join(test.applications, "T3 Zen.app");
+      await NodeFSP.mkdir(legacyZen, { recursive: true });
       await NodeFSP.writeFile(
         test.processList,
-        "42 /Applications/T3 Code (Beta).app/Contents/MacOS/T3 Code (Beta)\n",
+        [
+          "42 " + legacyZen + "/Contents/MacOS/T3 Zen",
+          "99 /Applications/T3 Code (Beta).app/Contents/MacOS/T3 Code (Beta)",
+          "",
+        ].join("\n"),
       );
-      await recordGracefulQuit(test);
+      await test.command(
+        "osascript",
+        [
+          'printf "quit %s\\n" "$*" >> "$FIXTURE_EVENTS"',
+          'printf "99 /Applications/T3 Code (Beta).app/Contents/MacOS/T3 Code (Beta)\\n" > "$FIXTURE_ROOT/processes"',
+        ].join("\n"),
+      );
       const build = test.run("--restart");
       expect(build.status, build.stderr).toBe(0);
       expect(await NodeFSP.readFile(NodePath.join(test.installed, "version"), "utf8")).toBe("old");
+      expect(await NodeFSP.readFile(NodePath.join(test.staged, "version"), "utf8")).toBe("build");
       const swap = test.run("--run-staged-swap");
       expect(swap.status, swap.stderr).toBe(0);
-      expect(await readEvents(test)).toContainEqual(
-        expect.stringContaining('tell application "/Applications/T3 Code (Beta).app" to quit'),
+      const events = await readEvents(test);
+      expect(events).toContainEqual(
+        expect.stringContaining('tell application "' + legacyZen + '" to quit'),
       );
+      expect(events).not.toContainEqual(expect.stringContaining("T3 Code (Beta)"));
+      expect(events).not.toContainEqual(expect.stringMatching(/^open /));
       expect(await NodeFSP.readFile(NodePath.join(test.installed, "version"), "utf8")).toBe(
         "build",
+      );
+      await expect(NodeFSP.stat(legacyZen)).rejects.toMatchObject({ code: "ENOENT" });
+      expect((await NodeFSP.readFile(test.lsregisterEvents, "utf8")).trim().split("\n")).toContain(
+        "-u " + legacyZen,
       );
     });
 
@@ -924,7 +959,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       expect(await NodeFSP.readFile(NodePath.join(test.installed, "version"), "utf8")).toBe(
         "second",
       );
-      expect(await NodeFSP.readdir(NodePath.join(test.repo, "release"))).toEqual([
+      expect(await NodeFSP.readdir(NodePath.join(test.repo, "release.noindex"))).toEqual([
         expect.stringMatching(/^local-fork\./),
       ]);
       expect(
@@ -950,6 +985,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       expect(plist).toContain("<string>--run-staged-swap</string>");
       expect(plist).toContain("<key>StandardErrorPath</key>");
       expect(plist).toContain(test.applications.replace("&", "&amp;"));
+      expect(plist).toContain(test.stageDir);
       expect(plist).toContain(test.database);
       expect(plist).toContain("<key>T3_ZEN_SWAP_POLICY</key><string>idle</string>");
       expect(plist).toContain("<key>T3_ZEN_USER_IDLE_MIN_SEC</key><string>20</string>");

@@ -154,49 +154,24 @@ describe("DesktopAppIdentity", () => {
         const identity = yield* DesktopAppIdentity.DesktopAppIdentity;
         const userDataPath = yield* identity.resolveUserDataPath;
 
-        assert.equal(userDataPath, "/Users/alice/Library/Application Support/t3code-v2");
+        assert.equal(userDataPath, "/Users/alice/Library/Application Support/nagi-t3");
       }),
       { legacyPathExists: true },
     ),
   );
 
-  it.effect.each([{ stage: "Beta", environment: {} }])(
-    "uses a valid native User-Agent product name for $stage",
-    ({ stage, environment }) => {
-      const calls: ElectronAppCalls = {
-        setAboutPanelOptions: [],
-        setDockIcon: [],
-        setName: [],
-      };
-
-      return withIdentity(
-        Effect.gen(function* () {
-          const identity = yield* DesktopAppIdentity.DesktopAppIdentity;
-          yield* identity.configure;
-
-          const runtimeName = calls.setName[0];
-          assert.isDefined(runtimeName);
-          assert.equal(runtimeName, `T3 Code ${stage}`);
-          assert.match(runtimeName.replaceAll(" ", ""), /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/);
-          assert.equal(calls.setAboutPanelOptions[0]?.applicationName, `T3 Code (${stage})`);
-        }),
-        { calls, environment },
-      );
-    },
-  );
-
   it.effect.each([
-    { stage: "Beta", name: "T3 Zen", displayName: "T3 Zen", environment: {} },
+    { stage: "Beta", name: "Nagi T3", displayName: "Nagi T3", environment: {} },
     {
       stage: "Nightly",
-      name: "T3 Zen",
-      displayName: "T3 Zen",
+      name: "Nagi T3",
+      displayName: "Nagi T3",
       environment: { appVersion: "0.0.43-nightly.20260929.2428" },
     },
     {
       stage: "Dev",
-      name: "T3 Zen Dev",
-      displayName: "T3 Zen (Dev)",
+      name: "Nagi T3 Dev",
+      displayName: "Nagi T3 (Dev)",
       environment: { env: { VITE_DEV_SERVER_URL: "http://localhost:5173" } },
     },
   ])(

@@ -6,7 +6,7 @@ import * as Path from "effect/Path";
 
 import { clearStaleGpuCaches, resolveUserDataPath } from "./DesktopUserData.ts";
 
-it.effect.each(["t3code", "T3 Code (Alpha)"])(
+it.effect.each(["t3code-v2", "t3code", "T3 Code (Alpha)"])(
   "preserves Windows credential keys from %s without copying browser databases",
   (sourceName) =>
     Effect.gen(function* () {
@@ -14,7 +14,7 @@ it.effect.each(["t3code", "T3 Code (Alpha)"])(
       const path = yield* Path.Path;
       const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-v2-profile-" });
       const source = path.join(directory, sourceName);
-      const destination = path.join(directory, "t3code-v2");
+      const destination = path.join(directory, "nagi-t3");
       const state = '{"os_crypt":{"encrypted_key":"test-encrypted-key"}}';
       yield* fs.makeDirectory(path.join(directory, "T3 Code (Alpha)"), { recursive: true });
       yield* fs.makeDirectory(path.join(source, "IndexedDB"), { recursive: true });
@@ -37,6 +37,54 @@ it.effect.each(["t3code", "T3 Code (Alpha)"])(
       assert.equal(
         yield* fs.readFileString(path.join(destination, "Local State")),
         "existing V2 state",
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "seeds Nagi T3 preferences from t3code-v2 on macOS without copying SingletonLock or databases",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "nagi-t3-profile-" });
+      const v2 = path.join(directory, "t3code-v2");
+      const destination = path.join(directory, "nagi-t3");
+      yield* fs.makeDirectory(path.join(v2, "IndexedDB"), { recursive: true });
+      yield* fs.writeFileString(
+        path.join(v2, "Local State"),
+        '{"background_mode":{"enabled":false}}',
+      );
+      yield* fs.writeFileString(path.join(v2, "Preferences"), '{"spellcheck":{"dictionaries":[]}}');
+      yield* fs.writeFileString(path.join(v2, "SingletonLock"), "host-99352");
+      yield* fs.writeFileString(path.join(v2, "IndexedDB", "LOCK"), "locked");
+
+      const resolved = yield* resolveUserDataPath({
+        appDataDirectory: directory,
+        isDevelopment: false,
+        platform: "darwin",
+      });
+      assert.equal(resolved, destination);
+      assert.equal(
+        yield* fs.readFileString(path.join(destination, "Local State")),
+        '{"background_mode":{"enabled":false}}',
+      );
+      assert.equal(
+        yield* fs.readFileString(path.join(destination, "Preferences")),
+        '{"spellcheck":{"dictionaries":[]}}',
+      );
+      assert.isFalse(yield* fs.exists(path.join(destination, "SingletonLock")));
+      assert.isFalse(yield* fs.exists(path.join(destination, "IndexedDB")));
+
+      yield* fs.writeFileString(path.join(destination, "Preferences"), '{"custom":true}');
+      yield* resolveUserDataPath({
+        appDataDirectory: directory,
+        isDevelopment: false,
+        platform: "darwin",
+      });
+      assert.equal(
+        yield* fs.readFileString(path.join(destination, "Preferences")),
+        '{"custom":true}',
       );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
