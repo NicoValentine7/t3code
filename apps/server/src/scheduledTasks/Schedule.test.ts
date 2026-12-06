@@ -1,7 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 
-import { isMissedFixedTimeRun, isSameSchedule, nextScheduledRunAt } from "./Schedule.ts";
+import {
+  currentFixedTimeSlot,
+  isMissedFixedTimeRun,
+  isSameSchedule,
+  nextScheduledRunAt,
+} from "./Schedule.ts";
 
 describe("scheduled task schedule calculation", () => {
   it("skips to the next matching fixed-time weekday", () => {
@@ -111,6 +116,12 @@ describe("cron schedules", () => {
       DateTime.makeZonedUnsafe(from, { timeZone: "UTC" }),
     );
     expect(next && DateTime.formatIso(next)).toBe(expected);
+  });
+
+  it("recovers only the latest eligible minute in a frequent cron schedule", () => {
+    const now = DateTime.makeZonedUnsafe("2026-11-01T09:07:30Z", { timeZone: "UTC" });
+    const slot = currentFixedTimeSlot({ type: "cron", expression: "*/3 * * * *" }, now);
+    expect(slot && DateTime.formatIso(slot)).toBe("2026-11-01T09:06:00.000Z");
   });
 
   it("uses the earlier New York fall-back slot and preserves the zone for the next run", () => {

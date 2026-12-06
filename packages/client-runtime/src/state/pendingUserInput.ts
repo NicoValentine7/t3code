@@ -3,6 +3,7 @@ export interface PendingUserInputQuestion {
   readonly id: string;
   readonly options: ReadonlyArray<{ readonly label: string; readonly value?: string | undefined }>;
   readonly multiSelect?: boolean | undefined;
+  readonly minSelections?: number | undefined;
   readonly allowCustomAnswer?: boolean | undefined;
   readonly initialAnswer?: string | undefined;
   readonly required?: boolean | undefined;
@@ -70,6 +71,11 @@ export function resolvePendingUserInputAnswer(
   draft: PendingUserInputDraftAnswer | undefined,
 ): PendingUserInputAnswer | null {
   if (draft?.attachmentsBlocked) return null;
+  // Text or attachments cannot stand in for a required minimum of checked options.
+  const selectionsRequired =
+    question.multiSelect === true &&
+    question.required === true &&
+    question.minSelections !== undefined;
   const customAnswer =
     question.allowCustomAnswer === false
       ? null
@@ -77,6 +83,7 @@ export function resolvePendingUserInputAnswer(
         ? (draft?.customAnswer ?? null)
         : normalizeDraftAnswer(draft?.customAnswer);
   const selected = normalizeSelectedOptionValues(question, draft?.selectedOptionValues);
+  if (selectionsRequired && selected.length < (question.minSelections ?? 1)) return null;
   const first = selected[0];
   if (first !== undefined) {
     const values =

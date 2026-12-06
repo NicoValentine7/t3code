@@ -11,6 +11,9 @@ import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { isActiveRun } from "./CommandPolicy.ts";
 import { contextBoundaryOrdinal } from "./contextBoundary.ts";
 
+export const AUTO_ROLLOVER_RUN_LIMIT = 18;
+export const AUTO_ROLLOVER_CHAR_LIMIT = 180_000;
+
 type TurnMessage = Pick<
   OrchestrationV2ConversationMessage,
   "attachments" | "createdBy" | "delegatedCompletion" | "notification" | "scheduledTaskId" | "text"
@@ -76,7 +79,8 @@ export function autoFreshRolloverWindow(input: {
     previousBoundary,
     coveredRuns,
     turnItemRunIds: [...runs.map((run) => run.id), ...(previousBoundary === 0 ? [null] : [])],
-    reachedRunLimit: coveredRuns.filter((run) => run.status === "completed").length >= 18,
+    reachedRunLimit:
+      coveredRuns.filter((run) => run.status === "completed").length >= AUTO_ROLLOVER_RUN_LIMIT,
   };
 }
 
@@ -84,7 +88,7 @@ export function reachesAutoFreshRolloverSize(turnItems: ReadonlyArray<object>): 
   let serializedChars = 2;
   for (let index = 0; index < turnItems.length; index++) {
     serializedChars += JSON.stringify(turnItems[index]).length + (index === 0 ? 0 : 1);
-    if (serializedChars >= 180_000) return true;
+    if (serializedChars >= AUTO_ROLLOVER_CHAR_LIMIT) return true;
   }
   return false;
 }

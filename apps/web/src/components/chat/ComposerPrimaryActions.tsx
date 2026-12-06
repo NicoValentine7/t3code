@@ -13,7 +13,6 @@ import {
   Minimize2Icon,
   PlayIcon,
   CornerUpRightIcon,
-  ListPlusIcon,
 } from "lucide-react";
 import { useEnvironmentIdentificationMode } from "~/hooks/useSettings";
 import type { MessageResolver } from "~/i18n/messages";
@@ -24,7 +23,6 @@ import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { resolveComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
 
 interface PendingActionState {
   questionIndex: number;
@@ -43,7 +41,6 @@ interface ComposerPrimaryActionsProps {
   isRunning: boolean;
   canInterrupt: boolean;
   runId?: string | null;
-  followUpBehavior?: "queue" | "steer";
   canSteer?: boolean;
   isSendBusy: boolean;
   /** A send is armed and waiting for its attachments to finish preparing or uploading. */
@@ -232,7 +229,6 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   isRunning,
   canInterrupt,
   runId = null,
-  followUpBehavior = "steer",
   canSteer = true,
   isSendBusy,
   isSendHeld = false,
@@ -258,14 +254,6 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     ? { onPointerDown: preventPointerFocus }
     : undefined;
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
-  const isQueuing =
-    !isEditingQueuedMessage &&
-    resolveComposerDispatchMode({
-      running: isRunning,
-      activeTurnDefault: followUpBehavior,
-      canSteer,
-      alternateModifier: false,
-    }) === "queue";
   const isSendDisabled = !canOperateThread || sendDisabledReason !== null;
   const stageBackdropVariant = useSidebarStageBackdropVariant(environmentIdentificationMode);
 
@@ -281,7 +269,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     />
   );
 
-  // Keep Stop reachable while typing a follow-up: send queues, Stop interrupts.
+  // Keep Stop reachable while typing a follow-up: sending steers, Stop interrupts.
   const withStopButton = (action: ReactNode) => (
     <>
       {action}
@@ -379,11 +367,9 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       ? gt`Update queued message`
       : compactsBeforeSend
         ? gt`Compact and send`
-        : isQueuing
-          ? gt`Queue message`
-          : isRunning
-            ? gt`Steer message`
-            : gt`Submit message`;
+        : isRunning
+          ? gt`Steer message`
+          : gt`Submit message`;
   const submitStatus = isEnvironmentUnavailable
     ? gt`Environment disconnected`
     : isSendHeld
@@ -423,6 +409,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       }}
       disabled={
         isBusyOrHeld ||
+        (isRunning && !canSteer && !isEditingQueuedMessage) ||
         isSendDisabled ||
         isEnvironmentUnavailable ||
         (!hasSendableContent && !showResume)
@@ -441,8 +428,6 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
         <PlayIcon className="size-4 fill-current" aria-hidden="true" />
       ) : isEditingQueuedMessage ? (
         <CheckIcon className="size-4" aria-hidden="true" />
-      ) : isRunning && isQueuing ? (
-        <ListPlusIcon className="size-4" aria-hidden="true" />
       ) : isRunning ? (
         <CornerUpRightIcon className="size-4" aria-hidden="true" />
       ) : (

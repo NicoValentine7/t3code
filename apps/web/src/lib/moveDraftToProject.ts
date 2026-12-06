@@ -16,9 +16,8 @@ import { retargetDraftWorkspace } from "./retargetDraftWorkspace";
 import { seedDraftModelSelection } from "./seedDraftModelSelection";
 
 /**
- * Moves an unsent draft the user wrote in to `project`, keeping its content. Returns false for an
- * empty draft, which the caller should leave alone and open the project's own draft instead:
- * moving it would replace that draft and strand browser tabs on it.
+ * Moves an unsent draft with content to `project`. For an empty draft, the caller should open the project's own draft to avoid replacing it
+ * and stranding browser tabs on it.
  */
 export function moveDraftToProject(draftId: DraftId, project: EnvironmentProject): boolean {
   const store = useComposerDraftStore.getState();

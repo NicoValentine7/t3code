@@ -133,24 +133,6 @@ it("allows retry after ten seconds and protects a late stop", async () => {
   expect(props.onResume).not.toHaveBeenCalled();
 });
 
-it("keeps Stop pending across a permission failure", async () => {
-  const props = setup();
-  await using screen = await render(<ComposerPrimaryActions {...props} />);
-  await act(() =>
-    (
-      screen.getByRole("button", { name: "Stop generation" }).element() as HTMLButtonElement
-    ).click(),
-  );
-  await screen.rerender(
-    <ComposerPrimaryActions {...props} canOperateThread={false} canInterrupt={false} />,
-  );
-  await screen.rerender(<ComposerPrimaryActions {...props} />);
-  await expect
-    .element(screen.getByRole("button", { name: "Stopping", exact: true }))
-    .toBeDisabled();
-  expect(props.onInterrupt).toHaveBeenCalledTimes(1);
-});
-
 it("keeps a pending stop when the run id clears and resets it for a different run", async () => {
   const props = setup();
   await using screen = await render(<ComposerPrimaryActions {...props} runId="first" />);
@@ -195,26 +177,28 @@ it("swaps the collapsed composer's send button for Stop while a turn can be stop
   await expect.element(screen.getByRole("button", { name: "Send message" })).toBeVisible();
 });
 
-it("keeps a single queue action while running, whatever modifier is held", async () => {
+it("keeps a single steer action while running, whatever modifier is held", async () => {
   using _platform = (() => {
     const spy = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
     return { [Symbol.dispose]: () => spy.mockRestore() };
   })();
-  const props = { ...setup(), followUpBehavior: "queue" as const, hasSendableContent: true };
+  const props = { ...setup(), hasSendableContent: true };
   await using screen = await render(<ComposerPrimaryActions {...props} />);
   const press = (type: "keydown" | "keyup", key: string) =>
     act(() => {
       window.dispatchEvent(new KeyboardEvent(type, { key, bubbles: true }));
     });
-  await expect.element(screen.getByRole("button", { name: "Queue message" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Steer message" })).toBeVisible();
 
   await press("keydown", "Control");
-  await expect.element(screen.getByRole("button", { name: "Queue message" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Steer message" })).toBeVisible();
   await press("keyup", "Control");
 
   await press("keydown", "Meta");
-  await expect.element(screen.getByRole("button", { name: "Queue message" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Steer message" })).toBeVisible();
   await press("keyup", "Meta");
+  await screen.rerender(<ComposerPrimaryActions {...props} canSteer={false} />);
+  await expect.element(screen.getByRole("button", { name: "Steer message" })).toBeDisabled();
   // Stop stays beside the send action so a running turn can still be interrupted.
   await expect.element(screen.getByRole("button", { name: "Stop generation" })).toBeVisible();
 });

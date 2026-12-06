@@ -6,6 +6,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
 import type { ScopedProjectRef } from "@t3tools/contracts";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
+
 import { shortcutLabelForCommand } from "../../keybindings";
 import {
   navigateHistory,

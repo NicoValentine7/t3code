@@ -16,7 +16,7 @@ import {
   PullRequestMarkdownTextarea,
   pullRequestCompletionScope,
 } from "./PullRequestMarkdownTextarea";
-import { pullRequestReviewKey } from "./pullRequestReviewStore";
+import { pullRequestReviewKey, usePullRequestReviewStore } from "./pullRequestReviewStore";
 import { useInlineActionConfirm } from "./useInlineActionConfirm";
 
 import { changeRequestTermKind } from "./changeRequestTerm";
@@ -44,13 +44,18 @@ export function PullRequestCommentForm({
   onClose: () => void;
 }) {
   const gt = useGT();
-  const [body, setBody] = useState("");
+  const reviewKey = pullRequestReviewKey(reference);
+  // Kept outside the form, which unmounts when the user leaves the pull request.
+  const body = usePullRequestReviewStore((store) => store.commentBodies[reviewKey] ?? "");
+  const setCommentBody = usePullRequestReviewStore((store) => store.setCommentBody);
+  const clearCommentBody = usePullRequestReviewStore((store) => store.clearCommentBody);
+  const setBody = (next: string) => setCommentBody(reviewKey, next);
   const [submitting, setSubmitting] = useState<"comment" | "close" | "reopen" | null>(null);
   const locked = submitting !== null || actionPending;
   const postComment = useAtomCommand(pullRequestEnvironment.comment, {
     reportFailure: false,
   });
-  const inlineConfirm = useInlineActionConfirm(pullRequestReviewKey(reference));
+  const inlineConfirm = useInlineActionConfirm(reviewKey);
   const followUpAction =
     detail.state === "open" &&
     detail.capabilities.actions.includes("close") &&
@@ -69,7 +74,7 @@ export function PullRequestCommentForm({
     if (action !== "comment") {
       const result = await onCommentAction(trimmed, action);
       if (result.commentPosted) {
-        setBody("");
+        clearCommentBody(reviewKey, text);
         onClose();
       }
       setSubmitting(null);
@@ -87,7 +92,7 @@ export function PullRequestCommentForm({
       toastManager.add({ type: "error", title: m(msg("Could not post the comment")) });
       return;
     }
-    setBody("");
+    clearCommentBody(reviewKey, text);
     setSubmitting(null);
     onClose();
     onCommented();

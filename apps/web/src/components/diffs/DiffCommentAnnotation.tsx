@@ -1,5 +1,6 @@
 import { T, useGT, useMessages } from "gt-react";
 import { reviewCommentRangeText } from "~/lib/composerContextRecords";
+import { isMacPlatform } from "~/lib/utils";
 import { MessageCircle, Trash2 } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
@@ -102,6 +103,8 @@ export function DiffCommentAnnotation({
     if (!pending && (allowEmpty || displayedText.trim())) action(displayedText.trim());
   };
 
+  const shortcut = `${isMacPlatform(navigator.platform) ? "⌘" : "Ctrl"} + Enter`;
+
   // Pierre hides native carets and selection; textarea comments need their own visible feedback.
   const renderDraft = () => (
     <div
@@ -109,6 +112,19 @@ export function DiffCommentAnnotation({
       className="px-3 py-2 font-sans text-foreground caret-foreground selection:bg-primary selection:text-primary-foreground"
       contentEditable={false}
       onPointerDown={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        if (
+          event.key !== "Escape" ||
+          event.defaultPrevented ||
+          !(event.target instanceof Node) ||
+          !event.currentTarget.contains(event.target)
+        ) {
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        onCancel();
+      }}
     >
       <PullRequestMarkdownTextarea
         ref={textareaRef}
@@ -143,7 +159,7 @@ export function DiffCommentAnnotation({
       />
       <div className="mt-1.5 flex flex-wrap items-center gap-1">
         <span className="mr-auto text-3xs text-muted-foreground/70">
-          <T>⌘/Ctrl Enter to send</T>
+          {gt`${{ shortcut }} to send`}
         </span>
         <Button variant="ghost-muted" size="xs" onClick={onCancel}>
           <T>Cancel</T>

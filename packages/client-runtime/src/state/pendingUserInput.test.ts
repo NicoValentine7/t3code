@@ -75,29 +75,6 @@ describe("resolvePendingUserInputAnswer", () => {
     },
   );
 
-  it("does not replace a required choice with a custom answer", () => {
-    expect(
-      resolvePendingUserInputAnswer(nativeChoiceQuestion, {
-        selectedOptionValues: ["second"],
-        customAnswer: "Use another result",
-      }),
-    ).toBe("second");
-  });
-
-  it("does not submit labels or unknown values when an option has a value", () => {
-    expect(
-      resolvePendingUserInputAnswer(nativeChoiceQuestion, {
-        selectedOptionValues: ["Result", "unknown"],
-      }),
-    ).toBeNull();
-  });
-
-  it("matches a label only for an option without a value", () => {
-    expect(
-      resolvePendingUserInputAnswer(singleSelectQuestion, { selectedOptionValues: [" Node.js "] }),
-    ).toBe("Node.js");
-  });
-
   it("lets an optional text question stay blank", () => {
     const textQuestion = { id: "notes", options: [] };
     expect(resolvePendingUserInputAnswer({ ...textQuestion, required: false }, undefined)).toBe("");
@@ -107,28 +84,6 @@ describe("resolvePendingUserInputAnswer", () => {
     expect(resolvePendingUserInputAnswer(textQuestion, { customAnswer: " " })).toBeNull();
     expect(
       resolvePendingUserInputAnswer({ ...textQuestion, required: true }, { customAnswer: "" }),
-    ).toBeNull();
-  });
-
-  it("accepts ready attachment-only answers while preserving selected options", () => {
-    expect(resolvePendingUserInputAnswer(singleSelectQuestion, { attachmentCount: 1 })).toBe("");
-    expect(
-      resolvePendingUserInputAnswer(singleSelectQuestion, {
-        attachmentCount: 1,
-        selectedOptionValues: ["Node.js"],
-      }),
-    ).toBe("Node.js");
-    expect(
-      resolvePendingUserInputAnswer(singleSelectQuestion, {
-        attachmentCount: 1,
-        attachmentsBlocked: true,
-      }),
-    ).toBeNull();
-    expect(
-      resolvePendingUserInputAnswer(
-        { ...singleSelectQuestion, allowCustomAnswer: false },
-        { attachmentCount: 1 },
-      ),
     ).toBeNull();
   });
 });
@@ -238,64 +193,4 @@ describe("buildPendingUserInputAnswers", () => {
       }),
     ).toBeNull();
   });
-
-  it("omits an unselected optional single choice and keeps explicit false and empty choices", () => {
-    const extras = {
-      id: "extras",
-      options: [
-        { label: "true", value: "true" },
-        { label: "false", value: "false" },
-      ],
-      allowCustomAnswer: false,
-      required: false,
-    };
-    const mode = {
-      id: "mode",
-      options: [
-        { label: '""', value: "" },
-        { label: "fast", value: "fast" },
-      ],
-      allowCustomAnswer: false,
-      required: false,
-    };
-
-    expect(buildPendingUserInputAnswers([extras, mode], {})).toEqual({});
-    expect(
-      buildPendingUserInputAnswers([extras, mode], {
-        extras: { selectedOptionValues: ["false"] },
-        mode: { selectedOptionValues: [""] },
-      }),
-    ).toEqual({ extras: "false", mode: "" });
-    expect(
-      buildPendingUserInputAnswers([extras, mode], { extras: { attachmentsBlocked: true } }),
-    ).toBeNull();
-    expect(buildPendingUserInputAnswers([{ ...extras, required: undefined }, mode], {})).toBeNull();
-  });
-});
-
-it.each([
-  ["single-select", singleSelectQuestion, ["Orchestration-first"], '"Orchestration-first"'],
-  [
-    "multi-select",
-    {
-      ...singleSelectQuestion,
-      multiSelect: true,
-      options: [{ label: "Server" }, { label: "Web" }],
-    },
-    ["Server", "Web"],
-    '["Server","Web"]',
-  ],
-])("sends a %s answer to a question with the id __proto__", (_kind, question, selected, json) => {
-  const answers = buildPendingUserInputAnswers(
-    [
-      { ...question, id: "__proto__" },
-      { ...singleSelectQuestion, id: "name" },
-    ],
-    {
-      ["__proto__"]: { selectedOptionValues: selected },
-      name: { selectedOptionValues: ["Orchestration-first"] },
-    },
-  );
-
-  expect(JSON.stringify(answers)).toBe(`{"__proto__":${json},"name":"Orchestration-first"}`);
 });

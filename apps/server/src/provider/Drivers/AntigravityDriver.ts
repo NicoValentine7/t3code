@@ -84,6 +84,7 @@ import {
   AntigravityProbeIncompatibility,
   makeAntigravityProvider,
 } from "../AntigravityProvider.ts";
+import { makeAntigravityUsageProbe as makeLegacyAntigravityUsageProbe } from "../antigravityLegacyUsageLimits.ts";
 import { makeAntigravityUsageProbe } from "../antigravityUsageLimits.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
@@ -762,12 +763,23 @@ export const AntigravityDriver: ProviderDriver<
       };
     });
 
-    const usage = yield* makeAntigravityUsageProbe({
+    const nativeUsage = yield* makeAntigravityUsageProbe({
+      profileDirectory,
+      authMethod: auth.authMethod,
+      environment: processEnvironment,
+      executable: installation.acquire(settings.binaryPath, processEnvironment),
+    }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    );
+    const legacyUsage = yield* makeLegacyAntigravityUsageProbe({
       authMethod: auth.authMethod,
       baseEnv: processEnvironment,
       profileDirectory,
       userHome,
       resolveExecutable: installation.resolve(settings.binaryPath, processEnvironment),
+      acquireExecutable: installation.acquire(settings.binaryPath, processEnvironment),
     }).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
@@ -802,8 +814,17 @@ export const AntigravityDriver: ProviderDriver<
         ),
       ),
       probe,
-      probeUsage: usage.probe,
-      clearUsage: usage.clear,
+      probeUsage: nativeUsage.probe.pipe(
+        Effect.filterOrElse(
+          (limits) =>
+            !(
+              limits.unavailable?.reason === "unsupported" &&
+              (auth.authMethod === "oauth-personal" || auth.authMethod === "oauth-business")
+            ),
+          () => legacyUsage.probe,
+        ),
+      ),
+      clearUsage: Effect.andThen(nativeUsage.clear, legacyUsage.clear),
       auth: { type: auth.authMethod, label: antigravityAuthLabel(auth.authMethod) },
       ...(rememberedRuntimeModes ? { rememberedRuntimeModes } : {}),
       rememberRuntimeModes: (modes) =>

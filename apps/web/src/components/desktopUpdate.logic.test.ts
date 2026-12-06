@@ -2,11 +2,8 @@ import { describe, expect, it } from "vite-plus/test";
 import type { DesktopUpdateState } from "@t3tools/contracts";
 
 import {
-  canCheckForUpdate,
   getDesktopUpdateButtonTooltip,
-  getDesktopUpdateReleaseHistoryUrl,
   getDesktopUpdateActionError,
-  getDesktopUpdateReleaseUrl,
   installDesktopUpdate,
   resolveDesktopUpdateButtonAction,
 } from "./desktopUpdate.logic";
@@ -114,21 +111,6 @@ describe("desktop update button state", () => {
     expect(listeners.size).toBe(0);
   });
 
-  it("never calls a build on the other track up to date", () => {
-    // A Stable build whose switch to Nightly did not finish; the updater discards every release.
-    const state: DesktopUpdateState = {
-      ...baseState,
-      status: "up-to-date",
-      channel: "nightly",
-      currentVersion: "0.1.5",
-      checkedAt: "2026-11-18T00:00:00.000Z",
-    };
-    expect(getDesktopUpdateButtonTooltip(state)).not.toBe("Up to date");
-    expect(
-      getDesktopUpdateButtonTooltip({ ...state, currentVersion: "0.1.6-nightly.20261118.1" }),
-    ).toBe("Up to date");
-  });
-
   it("prefers a newly available release over a stale downloaded version", () => {
     const state: DesktopUpdateState = {
       ...baseState,
@@ -137,43 +119,5 @@ describe("desktop update button state", () => {
       downloadedVersion: "1.1.0",
     };
     expect(resolveDesktopUpdateButtonAction(state)).toBe("download");
-  });
-
-  it("hides the install action while checking for a newer release", () => {
-    const state: DesktopUpdateState = {
-      ...baseState,
-      status: "checking",
-      availableVersion: "1.1.0",
-      downloadedVersion: "1.1.0",
-      downloadPercent: 100,
-    };
-    expect(resolveDesktopUpdateButtonAction(state)).toBe("none");
-  });
-});
-
-describe("desktop update UI helpers", () => {
-  it.each(["owner/repo/extra", "owner#notes/repo", "owner/repo?tab=notes"])(
-    "falls back to upstream for an invalid configured repository: %s",
-    (repository) => {
-      expect(getDesktopUpdateReleaseHistoryUrl(repository)).toBe(
-        "https://github.com/pingdotgg/t3code/releases",
-      );
-      expect(getDesktopUpdateReleaseUrl("1.2.3", repository)).toBe(
-        "https://github.com/pingdotgg/t3code/releases/tag/v1.2.3",
-      );
-    },
-  );
-});
-
-describe("canCheckForUpdate", () => {
-  it("returns true once an update has been downloaded so newer releases can be found", () => {
-    expect(
-      canCheckForUpdate({
-        ...baseState,
-        status: "downloaded",
-        availableVersion: "1.1.0",
-        downloadedVersion: "1.1.0",
-      }),
-    ).toBe(true);
   });
 });

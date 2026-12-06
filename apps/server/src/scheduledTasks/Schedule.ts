@@ -103,3 +103,27 @@ export function isMissedFixedTimeRun(
   if (schedule.type !== "fixed_time" && schedule.type !== "cron") return false;
   return DateTime.toEpochMillis(now) - DateTime.toEpochMillis(dueAt) > MISSED_FIXED_TIME_GRACE_MS;
 }
+
+/**
+ * The latest wall-clock slot within the grace period, if any. A server
+ * back after missing one slot can still be on time for a later one.
+ */
+export function currentFixedTimeSlot(
+  schedule: ScheduledTaskSchedule,
+  now: DateTime.DateTime,
+): DateTime.DateTime | null {
+  if (schedule.type !== "fixed_time" && schedule.type !== "cron") return null;
+  // A five-field cron can match several minutes during the grace period. Resume only the latest.
+  const nowMillis = DateTime.toEpochMillis(now);
+  let candidate = nextScheduledRunAt(
+    schedule,
+    DateTime.subtract(now, { milliseconds: MISSED_FIXED_TIME_GRACE_MS + 1 }),
+  );
+  let latest: DateTime.DateTime | null = null;
+  while (candidate !== null && DateTime.toEpochMillis(candidate) <= nowMillis) {
+    latest = candidate;
+    if (schedule.type === "fixed_time") break;
+    candidate = nextScheduledRunAt(schedule, candidate);
+  }
+  return latest;
+}
