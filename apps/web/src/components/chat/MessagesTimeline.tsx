@@ -296,6 +296,8 @@ interface MessagesTimelineProps {
   ) => void;
   renderHtmlRender?: TimelineRowSharedState["renderHtmlRender"];
   turnItemSource?: TimelineRowSharedState["turnItemSource"];
+  /** T3 Zen: open responses short, with evidence chips and an in-place full view. */
+  zenCompactResponses?: boolean;
   /**
    * The thread this one is a subagent or side chat of; `open` is absent when it cannot be
    * opened from here.
@@ -418,6 +420,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onOpenThread,
   renderHtmlRender,
   turnItemSource,
+  zenCompactResponses = false,
   parentThreadLink = null,
   workflowOpening = null,
   onForkFromRun,
@@ -1091,7 +1094,20 @@ const ConversationTimeline = memo(function ConversationTimeline({
       .filter(isVisiblePendingApproval)
       .map((approval) => [approval.requestId, approval]),
   );
+  let zenCompact: TimelineRowSharedState["zenCompact"];
+  if (zenCompactResponses) {
+    const turnFolds = new Map<RunId, boolean>();
+    let latestAssistantMessageId: MessageId | null = null;
+    for (const row of rows) {
+      if (row.kind === "turn-fold") turnFolds.set(row.runId, row.expanded);
+      else if (row.kind === "message" && row.message.role === "assistant") {
+        latestAssistantMessageId = row.message.id;
+      }
+    }
+    zenCompact = { latestAssistantMessageId, turnFolds };
+  }
   const sharedState: TimelineRowSharedState = {
+    ...(zenCompact ? { zenCompact } : {}),
     pendingApprovals: pendingApprovalsByRequestId,
     respondingRequestIds,
     canOperateThread,

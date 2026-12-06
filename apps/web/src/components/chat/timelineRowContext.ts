@@ -106,6 +106,15 @@ export interface TimelineRowSharedState {
   onWorktreeSetupWorkLocally: (() => void) | null;
   onOpenWorktreeSetupTerminal: ((terminalId: string) => void) | null;
   workGroupViewState: WorkGroupViewState;
+  /**
+   * T3 Zen: responses open short (their verbatim opening plus evidence chips) and expand in place.
+   * Unset keeps every response whole, as in the guest view.
+   */
+  zenCompact?: {
+    readonly latestAssistantMessageId: MessageId | null;
+    /** Turns with a fold row, and whether that fold is open. */
+    readonly turnFolds: ReadonlyMap<RunId, boolean>;
+  };
 }
 
 export interface TimelineRowActivityState {

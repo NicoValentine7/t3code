@@ -2,6 +2,7 @@ import { beforeEach } from "vite-plus/test";
 import { commands } from "vite-plus/test/browser";
 
 import { initializeI18n } from "../src/i18n/initializeI18n";
+import { useZenSlimStore } from "../src/zenSlimStore";
 
 declare module "vite-plus/test/browser" {
   interface BrowserCommands {
@@ -37,6 +38,8 @@ await Promise.all(
 // running and can move the mouse after its own afterEach.
 beforeEach(async () => {
   await commands.resetPointer();
+  // T3 Zen hides the typed composer; upstream's browser tests drive it, so it starts revealed.
+  useZenSlimStore.setState({ composerRevealed: true });
 });
 
 // The app initializes GT at startup; components using its hooks need the same here.

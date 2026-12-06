@@ -3,7 +3,7 @@ import { MessageId, type TurnItemId } from "@t3tools/contracts";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
 import { agentWorkingDirectories } from "@t3tools/client-runtime/workspace-basename-lookup";
 import { T, useGT, useMessages } from "gt-react";
-import { use, useState } from "react";
+import { use, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { type ChatMessage } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
 import { GitForkIcon, ReplyIcon } from "lucide-react";
@@ -26,6 +26,8 @@ import { useV2ItemSupport } from "../../state/v2ItemSupport";
 import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./timelineRowContext";
 import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { ZenResponseChips } from "./ZenResponseChips";
+import { extractZenDigest, zenFileLinksMarkdown } from "./zenDigest.logic";
 
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
@@ -40,12 +42,41 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
     !row.message.streaming && !row.suppressEmptyResponse && text.trim().length === 0
       ? gt`(empty response)`
       : text;
+  const activity = use(TimelineRowActivityCtx);
+  const [zenExpanded, setZenExpanded] = useState(false);
+  const zenToggleRef = useRef<HTMLButtonElement>(null);
+  const zen = ctx.zenCompact;
+  const zenDigest = zen && !row.message.streaming ? extractZenDigest(messageText) : null;
+  // The latest response stays whole while it asks for a decision; find needs the full text.
+  const zenKeepsWhole =
+    zenDigest === null ||
+    !zenDigest.truncated ||
+    ctx.findActive ||
+    (activity.awaitingUser && zen?.latestAssistantMessageId === row.message.id);
+  const zenCollapsible = zenDigest !== null && !zenKeepsWhole;
+  const zenShort = zenCollapsible && !zenExpanded;
+  const zenRunId = row.projectedItem?.item.runId ?? row.message.runId;
+  const zenTurnFoldOpen =
+    zenCollapsible && zenRunId !== null ? zen?.turnFolds.get(zenRunId) : undefined;
+  const collapseZen = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "Escape" || !zenCollapsible || !zenExpanded) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setZenExpanded(false);
+    zenToggleRef.current?.focus();
+  };
 
   return (
     <>
-      <div className="relative min-w-0 px-1 py-0.5">
+      <div
+        className="relative min-w-0 px-1 py-0.5"
+        {...(zenCollapsible ? { onKeyDown: collapseZen } : {})}
+      >
         <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
-        <div data-thread-find-text="true">
+        <div
+          data-thread-find-text="true"
+          {...(zen ? { "data-zen-response": zenShort ? "short" : "full" } : {})}
+        >
           <AssistantCitationSource
             messageId={row.message.id}
             {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
@@ -54,7 +85,8 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             listRef={ctx.listRef}
           >
             <ChatMarkdown
-              text={messageText}
+              text={zenShort && zenDigest ? zenDigest.lead : messageText}
+              {...(zen ? { className: "text-lg" } : {})}
               renderInsights
               previewMarkdownFences
               cwd={ctx.markdownCwd}
@@ -75,6 +107,28 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             />
           </AssistantCitationSource>
         </div>
+        {zenCollapsible && zenDigest ? (
+          <ZenResponseChips
+            digest={zenDigest}
+            fileLinks={
+              zenDigest.files.length > 0 ? (
+                <ChatMarkdown
+                  text={zenFileLinksMarkdown(zenDigest.files)}
+                  cwd={ctx.markdownCwd}
+                  threadRef={ctx.threadRef ?? undefined}
+                  skills={ctx.skills}
+                />
+              ) : null
+            }
+            expanded={zenExpanded}
+            onToggleExpanded={() => setZenExpanded((open) => !open)}
+            turnFoldOpen={zenTurnFoldOpen}
+            onToggleTurnFold={() => {
+              if (zenRunId !== null) ctx.onToggleTurnFold(zenRunId);
+            }}
+            toggleRef={zenToggleRef}
+          />
+        ) : null}
         {!row.showAssistantMeta && row.projectedItem?.item.status === "interrupted" ? (
           <div className="mt-1.5 flex">
             <AssistantStatusBadge status="interrupted" />

@@ -365,6 +365,8 @@ import {
   shouldShowThreadErrorBanner,
 } from "./chat/ThreadErrorBanner";
 import { QueuedRunsControl, type QueuedRunsControlHandle } from "./chat/QueuedRunsControl";
+import { ZenStatusBand } from "./chat/ZenStatusBand";
+import { isZenComposerRevealShortcut, useZenSlimStore, zenComposerVisible } from "../zenSlimStore";
 import { useThreadLinkedPullRequest } from "./pullRequest/useThreadLinkedPullRequest";
 import { useProactivePanels } from "../hooks/useProactivePanels";
 import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
@@ -1848,6 +1850,18 @@ export default function ChatView(props: ChatViewProps) {
     backgroundSubmissionPending,
     hasWorktreeSetupCard: worktreeSetup !== null,
   });
+  const zenComposerRevealed = useZenSlimStore((state) => state.composerRevealed);
+  const toggleZenComposerRevealed = useZenSlimStore((state) => state.toggleComposerRevealed);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window keydown listener for T3 Zen's composer escape hatch (⌘⌥K)
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!isZenComposerRevealShortcut(event)) return;
+      event.preventDefault();
+      toggleZenComposerRevealed();
+    };
+    window.addEventListener("keydown", onKeyDown, { capture: true });
+    return () => window.removeEventListener("keydown", onKeyDown, { capture: true });
+  }, [toggleZenComposerRevealed]);
   const {
     transitionGroupRef: draftHeroTransitionGroupRef,
     composerAnchorRef: draftHeroComposerAnchorRef,
@@ -3424,6 +3438,19 @@ export default function ChatView(props: ChatViewProps) {
       })
       .finally(() => pendingDraftWork.end(draftKey));
   });
+  // T3 Zen: the typed composer, its model picker and the queue editor stay off screen unless a
+  // decision needs them, a new draft has no other way in, or ⌘⌥K asks for them.
+  const zenHideComposer =
+    composerMounted &&
+    !zenComposerVisible({
+      revealed: zenComposerRevealed,
+      awaitingDecision:
+        activePendingApproval !== null ||
+        activePendingUserInput !== null ||
+        activeThreadShell?.hasPendingUserInput === true,
+      draftHero: isDraftHeroState,
+      editingQueuedRun: queuedRunEdit.isEditing,
+    });
   const queuedRunsControl =
     isServerThread && activeThread ? (
       <>
@@ -3542,7 +3569,8 @@ export default function ChatView(props: ChatViewProps) {
         )}
         <ThreadNow key={routeThreadKey} attention={attentionNow} work={workNow} goal={goalNow} />
         {threadStatusLine}
-        {hasQueuedTurns ? queuedRunsControl : null}
+        {/* Kept mounted while hidden: steering the next queued message goes through it. */}
+        {hasQueuedTurns ? <div hidden={zenHideComposer}>{queuedRunsControl}</div> : null}
         {missingWorkspace !== null && activeThreadRef !== null ? (
           <MissingWorkspaceWarning
             thread={activeThreadRef}
@@ -3743,6 +3771,7 @@ export default function ChatView(props: ChatViewProps) {
                   }
                 : {})}
             />
+            <ZenStatusBand className="ms-2" />
             {isServerThread ? (
               <ThreadRelationshipsPanel
                 key={activeThreadKey}
@@ -3911,6 +3940,7 @@ export default function ChatView(props: ChatViewProps) {
                   hideEmptyPlaceholder={isDraftHeroState || threadDetailLoading}
                   emptyPlaceholderInset={composerReservedHeight}
                   topFadeEnabled={!hasTimelineTopBanner}
+                  zenCompactResponses
                   {...(threadHistoryControls === undefined
                     ? {}
                     : { historyControls: threadHistoryControls })}
@@ -3977,7 +4007,10 @@ export default function ChatView(props: ChatViewProps) {
                     }
                   >
                     <ChildThreadApprovals threadRef={activeThreadRef} />
-                    <div className="relative">
+                    {zenHideComposer ? (
+                      <PinnedMessageChips threadKey={activeThreadKey} cwd={gitCwd ?? undefined} />
+                    ) : null}
+                    <div className="relative" hidden={zenHideComposer}>
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host
                           inert={queuedRunEdit.isSaving}
@@ -4008,7 +4041,7 @@ export default function ChatView(props: ChatViewProps) {
                                 }
                               />
                             ) : null}
-                            {!composerMounted ? null : (
+                            {!composerMounted || zenHideComposer ? null : (
                               <PinnedMessageChips
                                 threadKey={activeThreadKey}
                                 cwd={gitCwd ?? undefined}

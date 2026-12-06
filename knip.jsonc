@@ -122,7 +122,9 @@
     },
     "apps/mobile-nitro": {
       // A ui primitive the trial's thread and PR screens adopt next; nothing renders it yet.
-      "ignore": ["src/ui/EnvironmentConnectionNotice.tsx"],
+      // The fork leaves out upstream's mobile-nitro-cd workflow, the only caller of the
+      // release identity script, until its push token may change workflow files.
+      "ignore": ["src/ui/EnvironmentConnectionNotice.tsx", "scripts/ios-release-identity.ts"],
     },
     "apps/mobile": {
       // Expo loads plugins and the fingerprint config by string; Metro embeds the browser entry in the native WebView.
