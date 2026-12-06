@@ -143,6 +143,8 @@ import {
   watchComposerSendEdits,
 } from "./preparingComposerImages";
 import { fileAttachmentCapabilityBlockReason } from "./composerAttachmentFiles";
+import type { CommanderCandidate } from "../../voice/commanderFailover";
+import type { CommanderVoiceAttempt } from "../../voice/useCommanderVoiceSend";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { readEnvironmentScope } from "../../state/session";
 import { ensureWorktreeLayoutApproved } from "../../worktreeLayoutApproval";
@@ -499,10 +501,15 @@ export function useComposerSend(input: ComposerSendInput) {
     },
     detachedOverride?: {
       readonly prompt: string;
+      readonly commander?: {
+        readonly candidate: CommanderCandidate;
+        readonly onAccepted: (attempt: CommanderVoiceAttempt) => void;
+      };
       readonly sendContext: ReturnType<NonNullable<ComposerHandleRef["current"]>["getSendContext"]>;
     },
   ) => {
     e?.preventDefault();
+    const commander = detachedOverride?.commander;
     // What the user pressed send on; uploads below can take a while, and a redirect must not
     // decline approvals for a draft that changed meanwhile.
     let promptAtSend = detachedOverride ? detachedOverride.prompt : promptRef.current;
@@ -588,7 +595,7 @@ export function useComposerSend(input: ComposerSendInput) {
       }
       return;
     }
-    if (needsLoadBalancing) {
+    if (needsLoadBalancing && !commander) {
       const draft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
       toastManager.add({
         type: "warning",
@@ -819,6 +826,18 @@ export function useComposerSend(input: ComposerSendInput) {
       }
       onAdvanceActivePendingUserInput();
       return;
+    }
+    if (sendCtx && commander) {
+      sendCtx = {
+        ...sendCtx,
+        providerAvailable: true,
+        multipleModelSelections: null,
+        selectedProvider: commander.candidate.provider.driver,
+        selectedModel: commander.candidate.selection.model,
+        selectedModelSelection: commander.candidate.selection,
+        selectedProviderModels: commander.candidate.provider.models,
+        selectedPromptEffort: null,
+      };
     }
     if (!sendCtx?.providerAvailable) {
       notifyDirectAnnotationAttached();
@@ -1313,6 +1332,7 @@ export function useComposerSend(input: ComposerSendInput) {
       text: messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
     });
     if (
+      !commander &&
       isCurrentRouteThread() &&
       composerRef.current?.validateProviderInput(outgoingMessageText) === false
     ) {
@@ -1842,6 +1862,11 @@ export function useComposerSend(input: ComposerSendInput) {
         failure = startResult;
       } else {
         turnStartSucceeded = true;
+        commander?.onAccepted({
+          ref: scopeThreadRef(environmentId, threadIdForSend),
+          messageId: messageIdForSend,
+          project: effectiveProject,
+        });
         if (isSkillReloadCommand(trimmed)) {
           void refreshProviders({
             environmentId,
@@ -2084,7 +2109,10 @@ export function useComposerSend(input: ComposerSendInput) {
   const onSendLatest = useStableCallback(onSend);
   const sendWithEnvironmentRefresh = async (...args: Parameters<typeof onSend>) => {
     const refresh =
-      args[3] || sendInFlightRef.current || readPendingEnvironmentChange() !== null
+      args[3] ||
+      args[4]?.commander ||
+      sendInFlightRef.current ||
+      readPendingEnvironmentChange() !== null
         ? null
         : refreshBeforeSend();
     if (refresh === null) return onSend(...args);

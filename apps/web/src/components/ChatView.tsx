@@ -252,7 +252,10 @@ import { useNowMinute } from "../hooks/useNowMinute";
 import { usePanelAnimationSettings, usePanelPresence } from "../panelAnimations";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useWorktreeRepositoryChoices } from "../hooks/useWorktreeRepositoryChoices";
-import { useRememberedWorktreeRepositories } from "../worktreeRepositoryChoiceStore";
+import {
+  readWorktreeBaseBranch,
+  useRememberedWorktreeRepositories,
+} from "../worktreeRepositoryChoiceStore";
 import { useOpenPanelPullRequestUrl } from "../hooks/useOpenPanelPullRequestUrl";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { getTerminalFocusOwner } from "../lib/terminalFocus";
@@ -368,6 +371,7 @@ import { QueuedRunsControl, type QueuedRunsControlHandle } from "./chat/QueuedRu
 import { ZenStatusBand } from "./chat/ZenStatusBand";
 import { WindowModeToggle } from "./chat/WindowModeToggle";
 import { isZenComposerRevealShortcut, useZenSlimStore, zenComposerVisible } from "../zenSlimStore";
+import { useCommanderVoiceSend, type CommanderVoiceAttempt } from "../voice/useCommanderVoiceSend";
 import { ZenVoiceButton, zenVoiceSupported } from "./chat/ZenVoiceButton";
 import { useThreadLinkedPullRequest } from "./pullRequest/useThreadLinkedPullRequest";
 import { useProactivePanels } from "../hooks/useProactivePanels";
@@ -3459,15 +3463,17 @@ export default function ChatView(props: ChatViewProps) {
     zenVoiceSupported && composerMounted && !zenAwaitingDecision && !queuedRunEdit.isEditing;
   // T3 Zen voice-only control. The thread and send context are pinned when recording starts;
   // the transcript rides `onSend`'s detached override so the typed draft is never read or replaced.
-  const zenVoiceRefusal = (): string | null => {
-    if (activeEnvironmentUnavailable) return gt`Not connected, so nothing was sent`;
+  const sendCommanderVoice = useCommanderVoiceSend(environmentId, zenVoiceSupported);
+  const zenVoiceRefusal = useStableCallback((): string | null => {
+    if (activeEnvironmentUnavailable && !isLocalDraftThread)
+      return gt`Not connected, so nothing was sent`;
     if (zenAwaitingDecision) return gt`A decision is waiting, so nothing was sent`;
     if (queuedRunEdit.isEditing) return gt`A queued message is being edited, so nothing was sent`;
     if (composerHasNonPromptContent || promptRef.current.trim().length > 0) {
       return gt`A typed draft is open; press ⌘⌥K to review it first`;
     }
     return null;
-  };
+  });
   const zenVoicePrepare = useStableCallback(() => {
     const refusal = zenVoiceRefusal();
     if (refusal !== null) return { ok: false as const, reason: refusal };
@@ -3485,16 +3491,60 @@ export default function ChatView(props: ChatViewProps) {
       }
       const refusal = zenVoiceRefusal();
       if (refusal !== null) return refusal;
-      // T3's own send feedback reports acceptance or errors from here.
-      await onSend(undefined, "auto", "foreground", undefined, {
+      const sendContext = {
+        ...target.sendContext,
         prompt: text,
-        sendContext: {
-          ...target.sendContext,
-          prompt: text,
-          answeringPendingUserInput: false,
-          shownPendingApprovalIds: [],
-        },
-      });
+        answeringPendingUserInput: false,
+        shownPendingApprovalIds: [],
+      };
+      if (isLocalDraftThread && activeProject && !text.trimStart().startsWith("/")) {
+        if (
+          isSendBusy ||
+          isRevertingCheckpoint ||
+          threadDetailLoading ||
+          missingWorkspace !== null
+        ) {
+          return gt`Voice input is not ready on this screen`;
+        }
+        const branch = activeThreadBranch ?? undefined;
+        const baseRef = branch ?? readWorktreeBaseBranch(activeProject);
+        return sendCommanderVoice(text, {
+          project: activeProject,
+          runtimeMode,
+          workspace: activeWorktreePath
+            ? {
+                type: "existing_worktree",
+                worktreePath: activeWorktreePath,
+                ...(branch ? { branch } : {}),
+              }
+            : sendEnvMode === "worktree"
+              ? {
+                  type: "worktree",
+                  baseRef: baseRef ?? "HEAD",
+                  startFromOrigin,
+                  ...(worktreeRepositories ? { repositories: worktreeRepositories } : {}),
+                }
+              : { type: "root", ...(branch ? { branch } : {}) },
+          canLaunch: () =>
+            currentRouteThreadKeyRef.current === target.routeThreadKey &&
+            zenVoiceRefusal() === null,
+          localLaunch: async (candidate, prompt) => {
+            let attempt: CommanderVoiceAttempt | null = null;
+            await onSend(undefined, "auto", "foreground", undefined, {
+              prompt,
+              sendContext,
+              commander: {
+                candidate,
+                onAccepted: (accepted) => {
+                  attempt = accepted;
+                },
+              },
+            });
+            return attempt;
+          },
+        });
+      }
+      await onSend(undefined, "auto", "foreground", undefined, { prompt: text, sendContext });
       return null;
     },
   );
