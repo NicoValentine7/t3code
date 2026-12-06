@@ -35,6 +35,8 @@ import {
   type HomeThreadEntry,
   type HomeWorkingKind,
 } from "./NagiVoiceHome.logic";
+import { NagiBriefingBoard, NagiGateSwitch } from "./NagiGate";
+import { useNagiGateMode } from "./useNagiGateMode";
 
 type IconType = ComponentType<{ className?: string }>;
 
@@ -63,6 +65,7 @@ export function NagiVoiceHome() {
   const handleNewThread = useNewThreadHandler();
   const { autoThreadEnvironmentId, openScratchProject } = useScratchProject();
   const sendCommanderVoice = useCommanderVoiceSend();
+  const [gateMode] = useNagiGateMode();
   const board = buildHomeBoard(threads);
   const disconnected = environments.filter(
     (environment) => environment.connection.phase !== "connected",
@@ -95,6 +98,7 @@ export function NagiVoiceHome() {
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto scrollbar-gutter-both">
         <div className="mx-auto flex w-full max-w-xl flex-col gap-5 px-4 py-4 sm:py-8">
           <div className="flex items-center justify-end gap-1">
+            <NagiGateSwitch />
             {disconnected > 0 ? (
               <SharedTooltipTrigger
                 render={
@@ -123,56 +127,62 @@ export function NagiVoiceHome() {
             </SharedTooltipTrigger>
           </div>
 
-          {board.attention.length > 0 ? (
-            <HomeSection title={gt`Needs you`} tone="attention">
-              {board.attention.map((entry) => (
-                <HomeThreadCard
-                  key={`${entry.thread.environmentId}:${entry.thread.id}`}
-                  entry={entry}
-                  icon={ATTENTION_ICON[entry.kind]}
-                  label={attentionLabel(entry.kind, gt)}
-                  tone="attention"
-                />
-              ))}
-            </HomeSection>
-          ) : null}
+          {gateMode === "briefing" ? (
+            <NagiBriefingBoard />
+          ) : (
+            <>
+              {board.attention.length > 0 ? (
+                <HomeSection title={gt`Needs you`} tone="attention">
+                  {board.attention.map((entry) => (
+                    <HomeThreadCard
+                      key={`${entry.thread.environmentId}:${entry.thread.id}`}
+                      entry={entry}
+                      icon={ATTENTION_ICON[entry.kind]}
+                      label={attentionLabel(entry.kind, gt)}
+                      tone="attention"
+                    />
+                  ))}
+                </HomeSection>
+              ) : null}
 
-          <div className="flex flex-col items-center py-4">
-            {zenVoiceSupported ? (
-              <ZenVoiceButton prepare={prepare} deliver={deliver} />
-            ) : (
-              <SharedTooltipTrigger
-                render={
-                  <button
-                    type="button"
-                    aria-label={startLabel}
-                    onClick={() => {
-                      const environmentId = autoThreadEnvironmentId(null);
-                      if (environmentId !== null) void openDraft(environmentId);
-                    }}
-                    className="inline-flex size-12 items-center justify-center rounded-full bg-foreground text-background outline-none hover:opacity-90 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                  />
-                }
-                label={startLabel}
-              >
-                <PlusIcon className="size-5" />
-              </SharedTooltipTrigger>
-            )}
-          </div>
+              <div className="flex flex-col items-center py-4">
+                {zenVoiceSupported ? (
+                  <ZenVoiceButton prepare={prepare} deliver={deliver} />
+                ) : (
+                  <SharedTooltipTrigger
+                    render={
+                      <button
+                        type="button"
+                        aria-label={startLabel}
+                        onClick={() => {
+                          const environmentId = autoThreadEnvironmentId(null);
+                          if (environmentId !== null) void openDraft(environmentId);
+                        }}
+                        className="inline-flex size-12 items-center justify-center rounded-full bg-foreground text-background outline-none hover:opacity-90 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      />
+                    }
+                    label={startLabel}
+                  >
+                    <PlusIcon className="size-5" />
+                  </SharedTooltipTrigger>
+                )}
+              </div>
 
-          {board.working.length > 0 ? (
-            <HomeSection title={gt`Running in the background`} tone="working">
-              {board.working.map((entry) => (
-                <HomeThreadCard
-                  key={`${entry.thread.environmentId}:${entry.thread.id}`}
-                  entry={entry}
-                  icon={WORKING_ICON[entry.kind]}
-                  label={workingLabel(entry.kind, gt)}
-                  tone="working"
-                />
-              ))}
-            </HomeSection>
-          ) : null}
+              {board.working.length > 0 ? (
+                <HomeSection title={gt`Running in the background`} tone="working">
+                  {board.working.map((entry) => (
+                    <HomeThreadCard
+                      key={`${entry.thread.environmentId}:${entry.thread.id}`}
+                      entry={entry}
+                      icon={WORKING_ICON[entry.kind]}
+                      label={workingLabel(entry.kind, gt)}
+                      tone="working"
+                    />
+                  ))}
+                </HomeSection>
+              ) : null}
+            </>
+          )}
         </div>
       </div>
     </SidebarInset>

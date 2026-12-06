@@ -7,10 +7,15 @@ import { resolveThreadRouteTarget } from "../threadRoutes";
 import { retainThreadFindForRoute } from "../components/chat/threadFindStore";
 import { ThreadLinkPrompt } from "../components/promptLinks/ThreadLinkPrompt";
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
+import { NagiWriteOnlyGate } from "../components/zenHome/NagiGate";
+import { useNagiGateMode } from "../components/zenHome/useNagiGateMode";
 
 function ChatRouteLayout() {
   // Render both routes here so draft promotion keeps the same ChatView mounted.
   const { shownTarget, modalOpen } = useShownThreadRouteTarget();
+  const [gateMode] = useNagiGateMode();
+  // Rest time shuts off every readable surface; only the write-only mic stays.
+  if (gateMode === "write_only") return <NagiWriteOnlyGate />;
   return (
     <>
       {shownTarget?.kind === "server" && !modalOpen ? (

@@ -79,6 +79,8 @@ interface CommanderVoiceRequest {
     transcript: string,
   ) => Promise<CommanderVoiceAttempt | null>;
   readonly canLaunch?: () => boolean;
+  /** Launch without opening the new thread, e.g. while reading is shut off. */
+  readonly stayOnScreen?: boolean;
 }
 
 function readLiveProjection(ref: ScopedThreadRef) {
@@ -275,7 +277,10 @@ export function useCommanderVoiceSend(originId: EnvironmentId | null = null) {
         previous === null
           ? startPath
           : router.buildLocation({ to, params: buildThreadRouteParams(previous.ref) }).pathname;
-      if ([startPath, previousPath].includes(router.state.location.pathname)) {
+      if (
+        request.stayOnScreen !== true &&
+        [startPath, previousPath].includes(router.state.location.pathname)
+      ) {
         void router
           .navigate({ to, params, replace: router.state.location.pathname === startPath })
           .catch(() => {
