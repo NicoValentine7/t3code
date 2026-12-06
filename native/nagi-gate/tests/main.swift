@@ -43,12 +43,12 @@ func mockCLI(_ code: String) throws {
 }
 let worker = VoiceInbox(directory: directory, cli: cli)
 try mockCLI("exit 1")
-worker.deliverPending()
+precondition(!worker.deliverPending())
 precondition(FileManager.default.fileExists(atPath: pending.path))
 try mockCLI("""
-    [ "$7" = "\(id)" ] && [ "$(cat)" = 'fixture only' ] || exit 1
+    [ "$7" = "\(id)" ] && [ "$(tail -n1)" = 'fixture only' ] || exit 1
     printf '%s' '{"threadId":"fake-thread","runId":"fake-run"}'
     """)
-worker.deliverPending()
+precondition(worker.deliverPending())
 precondition(!FileManager.default.fileExists(atPath: pending.path))
 print("PASS: failed send keeps the original and retry uses the same ID before removing it")

@@ -279,8 +279,19 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   readMedia: (url: string) => ipcRenderer.invoke(IpcChannels.READ_MEDIA_CHANNEL, url),
   checkSystemPermission: (pane: string) =>
     ipcRenderer.invoke(IpcChannels.CHECK_SYSTEM_PERMISSION_CHANNEL, pane),
+  nagiRecording: {
+    start: (sampleRate) => ipcRenderer.invoke(IpcChannels.NAGI_RECORDING_START, sampleRate),
+    append: (input) => ipcRenderer.invoke(IpcChannels.NAGI_RECORDING_APPEND, input),
+    seal: (input) => ipcRenderer.invoke(IpcChannels.NAGI_RECORDING_SEAL, input),
+  },
   nagiGate: {
     getState: () => ipcRenderer.invoke(IpcChannels.NAGI_GATE_STATE_CHANNEL, undefined),
+    onStateChanged: (listener) => {
+      const notify = () => listener();
+      ipcRenderer.on(IpcChannels.NAGI_GATE_CHANGED_CHANNEL, notify);
+      return () => ipcRenderer.removeListener(IpcChannels.NAGI_GATE_CHANGED_CHANNEL, notify);
+    },
+    setMode: (mode) => ipcRenderer.invoke(IpcChannels.NAGI_GATE_MODE_CHANNEL, mode),
     queueVoiceDuringRest: (input) => ipcRenderer.invoke(IpcChannels.NAGI_GATE_VOICE_CHANNEL, input),
   },
   appleSpeech: {

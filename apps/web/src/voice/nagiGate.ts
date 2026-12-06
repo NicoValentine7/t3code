@@ -5,22 +5,30 @@ export async function getNagiGateState(): Promise<NagiGateState | null> {
 }
 
 export function subscribeNagiGate(listener: (state: NagiGateState | null) => void): () => void {
-  if (!window.desktopBridge?.nagiGate) return () => {};
-  let stopped = false;
+  const bridge = window.desktopBridge?.nagiGate;
+  if (!bridge) return () => {};
+  let generation = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const refresh = async () => {
+    const current = ++generation;
+    clearTimeout(timer);
     try {
       const state = await getNagiGateState();
-      if (!stopped) listener(state);
+      if (current !== generation) return;
+      listener(state);
+      if (state?.until) {
+        const remainder = Date.parse(state.until) - Date.now();
+        if (remainder > 0) timer = setTimeout(refresh, remainder);
+      }
     } catch {
       console.warn("[nagi-gate] Could not refresh local mode");
-    } finally {
-      if (!stopped) timer = setTimeout(refresh, 1000);
     }
   };
+  const unsubscribe = bridge.onStateChanged(() => void refresh());
   void refresh();
   return () => {
-    stopped = true;
+    ++generation;
     clearTimeout(timer);
+    unsubscribe();
   };
 }

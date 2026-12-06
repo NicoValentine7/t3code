@@ -1,14 +1,23 @@
+import * as DateTime from "effect/DateTime";
 import { NagiGateModeSchema, NagiGateStateSchema, type NagiGateState } from "@t3tools/contracts";
+import * as Electron from "electron";
+import * as Stream from "effect/Stream";
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
-import { NAGI_GATE_STATE_CHANNEL, NAGI_GATE_VOICE_CHANNEL } from "../channels.ts";
-import { makeIpcMethod } from "../DesktopIpc.ts";
+import {
+  NAGI_GATE_CHANGED_CHANNEL,
+  NAGI_GATE_MODE_CHANNEL,
+  NAGI_GATE_STATE_CHANNEL,
+  NAGI_GATE_VOICE_CHANNEL,
+} from "../channels.ts";
+import { DesktopIpc, makeIpcMethod } from "../DesktopIpc.ts";
 
 class NagiGateDecodeError extends Schema.TaggedError<NagiGateDecodeError>()(
   "NagiGateDecodeError",
@@ -16,11 +25,11 @@ class NagiGateDecodeError extends Schema.TaggedError<NagiGateDecodeError>()(
 ) {}
 
 const decodeState = Schema.decodeUnknownSync(Schema.fromJsonString(NagiGateStateSchema));
-const decodeOverride = Schema.decodeUnknownSync(
-  Schema.fromJsonString(
-    Schema.Struct({ mode: NagiGateModeSchema, until: Schema.optional(Schema.String) }),
-  ),
+const OverrideJson = Schema.fromJsonString(
+  Schema.Struct({ mode: NagiGateModeSchema, until: Schema.optional(Schema.String) }),
 );
+const decodeOverride = Schema.decodeUnknownSync(OverrideJson);
+const encodeOverride = Schema.encodeEffect(OverrideJson);
 
 export const readNagiGateState = Effect.fn("desktop.nagiGate.readState")(function* (
   directory: string,
@@ -67,7 +76,7 @@ const directory = Effect.map(
   (environment) => process.env.NAGI_GATE_DIR || environment.stateDir,
 );
 
-export const getNagiGateState = makeIpcMethod({
+const getNagiGateState = makeIpcMethod({
   channel: NAGI_GATE_STATE_CHANNEL,
   payload: Schema.Void,
   result: Schema.NullOr(NagiGateStateSchema),
@@ -77,7 +86,7 @@ export const getNagiGateState = makeIpcMethod({
   }),
 });
 
-export const queueNagiGateVoice = makeIpcMethod({
+const queueNagiGateVoice = makeIpcMethod({
   channel: NAGI_GATE_VOICE_CHANNEL,
   payload: Schema.Struct({
     text: Schema.String.check(Schema.isTrimmed(), Schema.isNonEmpty(), Schema.isMaxLength(48_000)),
@@ -101,4 +110,63 @@ export const queueNagiGateVoice = makeIpcMethod({
       .pipe(Effect.onError(() => fs.remove(temporary, { force: true }).pipe(Effect.ignore)));
     return true;
   }),
+});
+
+const makeSetMode = (lock: Semaphore.Semaphore) =>
+  makeIpcMethod({
+    channel: NAGI_GATE_MODE_CHANNEL,
+    payload: NagiGateModeSchema,
+    result: Schema.Void,
+    handler: Effect.fn("desktop.ipc.nagiGate.setMode")(function* (mode) {
+      const root = yield* directory;
+      if ((yield* readNagiGateState(root))?.mode === "write_only") return;
+      const now = yield* Clock.currentTimeMillis;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const random = yield* SecureRandom.SecureRandom;
+      const id = yield* random.uuidV4();
+      const temporary = path.join(root, `nagi-gate-${id}.tmp`);
+      const until =
+        mode === "active"
+          ? undefined
+          : DateTime.formatIso(
+              DateTime.makeUnsafe(now + (mode === "briefing" ? 20 : 30) * 60_000),
+            ).replace(/\.\d{3}Z$/, "Z");
+      const encoded = yield* encodeOverride({ mode, until });
+      yield* fs.writeFileString(temporary, encoded, {
+        mode: 0o600,
+        flag: "wx",
+      });
+      yield* fs
+        .rename(temporary, path.join(root, "nagi-gate-override.json"))
+        .pipe(Effect.onError(() => fs.remove(temporary, { force: true }).pipe(Effect.ignore)));
+    }, lock.withPermits(1)),
+  });
+
+export const installNagiGate = Effect.fn("desktop.ipc.installNagiGate")(function* () {
+  const ipc = yield* DesktopIpc;
+  yield* ipc.handle(getNagiGateState);
+  yield* ipc.handle(queueNagiGateVoice);
+  const lock = yield* Semaphore.make(1);
+  yield* ipc.handle(makeSetMode(lock));
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  if (environment.platform !== "darwin") return;
+  const root = yield* directory;
+  const fs = yield* FileSystem.FileSystem;
+  yield* fs.makeDirectory(root, { recursive: true, mode: 0o700 });
+  yield* fs.watch(root).pipe(
+    Stream.filter(
+      ({ path }) =>
+        path.endsWith("nagi-gate-state.json") || path.endsWith("nagi-gate-override.json"),
+    ),
+    Stream.runForEach(() =>
+      Effect.sync(() => {
+        for (const window of Electron.BrowserWindow.getAllWindows()) {
+          if (!window.isDestroyed()) window.webContents.send(NAGI_GATE_CHANGED_CHANNEL);
+        }
+      }),
+    ),
+    Effect.catch(() => Effect.logWarning("Nagi mode file watch stopped")),
+    Effect.forkScoped,
+  );
 });

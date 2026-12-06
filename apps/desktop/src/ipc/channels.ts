@@ -1,3 +1,8 @@
+export const NAGI_RECORDING_START = "desktop:nagi-recording-start";
+export const NAGI_RECORDING_APPEND = "desktop:nagi-recording-append";
+export const NAGI_RECORDING_SEAL = "desktop:nagi-recording-seal";
+export const NAGI_GATE_MODE_CHANNEL = "desktop:nagi-gate-mode";
+export const NAGI_GATE_CHANGED_CHANNEL = "desktop:nagi-gate-changed";
 export const NAGI_GATE_STATE_CHANNEL = "desktop:nagi-gate-state";
 export const NAGI_GATE_VOICE_CHANNEL = "desktop:nagi-gate-queue-voice";
 export const PICK_FOLDER_CHANNEL = "desktop:pick-folder";

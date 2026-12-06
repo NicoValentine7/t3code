@@ -1,36 +1,46 @@
 import { cleanJapaneseSpeech } from "./japaneseSpeechCleanup";
+import pcmRecorder from "./nagiPcmRecorder.js?url&no-inline";
 import { repairJapaneseProsody } from "./prosodyCleanup";
 
-const SAMPLE_RATE = 16_000;
-// The desktop speech bridge accepts at most five minutes of mono PCM.
+const SPEECH_SAMPLE_RATE = 16_000;
 const MAX_DURATION_MS = 295_000;
+const MAX_PENDING_CHUNKS = 32;
 
 export interface ZenSpeechRecording {
   finish(): Promise<string>;
   cancel(): void;
 }
 
-type RecordingResult = { blob: Blob } | { error: Error };
+type EndStatus = "finished" | "cancelled" | "interrupted";
 
-async function decodeMonoSpeech(blob: Blob): Promise<Float32Array> {
-  const decoder = new OfflineAudioContext(1, 1, SAMPLE_RATE);
-  const audio = await decoder.decodeAudioData(await blob.arrayBuffer());
-  let mono = audio;
-  if (audio.numberOfChannels > 1) {
-    const downmix = new OfflineAudioContext(1, audio.length, SAMPLE_RATE);
-    const source = downmix.createBufferSource();
-    source.buffer = audio;
-    source.connect(downmix.destination);
-    source.start();
-    mono = await downmix.startRendering();
+async function toSpeechPcm(chunks: Float32Array[], rate: number): Promise<Float32Array> {
+  const frames = chunks.reduce((total, chunk) => total + chunk.length, 0);
+  if (frames === 0) return new Float32Array();
+  const resampler = new OfflineAudioContext(
+    1,
+    Math.max(1, Math.ceil((frames * SPEECH_SAMPLE_RATE) / rate)),
+    SPEECH_SAMPLE_RATE,
+  );
+  const buffer = resampler.createBuffer(1, frames, rate);
+  const mono = buffer.getChannelData(0);
+  let offset = 0;
+  for (const chunk of chunks) {
+    mono.set(chunk, offset);
+    offset += chunk.length;
   }
-  return mono.getChannelData(0);
+  if (rate === SPEECH_SAMPLE_RATE) return mono;
+  const source = resampler.createBufferSource();
+  source.buffer = buffer;
+  source.connect(resampler.destination);
+  source.start();
+  return (await resampler.startRendering()).getChannelData(0);
 }
 
 export async function startZenSpeech(): Promise<ZenSpeechRecording> {
   const desktop = window.desktopBridge;
   const speech = desktop?.appleSpeech;
-  if (!speech || desktop.getClientPlatform() !== "darwin" || !navigator.mediaDevices) {
+  const archive = desktop?.nagiRecording;
+  if (!speech || !archive || desktop.getClientPlatform() !== "darwin" || !navigator.mediaDevices) {
     throw new Error("この環境ではT3の音声入力を利用できません。");
   }
   const stream = await navigator.mediaDevices
@@ -42,94 +52,147 @@ export async function startZenSpeech(): Promise<ZenSpeechRecording> {
       throw new Error("マイクを使えませんでした。接続を確認してください。");
     });
   const tracks = stream.getTracks();
-  const releaseMicrophone = () => tracks.forEach((track) => track.stop());
-  let recorder: MediaRecorder;
+  const release = () => tracks.forEach((track) => track.stop());
+  let context: AudioContext | undefined;
+  let stage = "capture";
   try {
-    recorder = new MediaRecorder(stream);
-  } catch {
-    releaseMicrophone();
-    throw new Error("録音を開始できませんでした。");
-  }
-
-  const chunks: Blob[] = [];
-  const recording = Promise.withResolvers<RecordingResult>();
-  let deadline: ReturnType<typeof setTimeout> | undefined;
-  let cancelled = false;
-  let finished: Promise<string> | undefined;
-  const abortError = () => new DOMException("録音を取り消しました。", "AbortError");
-  const stop = () => {
-    if (recorder.state !== "inactive") recorder.stop();
-  };
-  const abort = (error: Error) => {
-    clearTimeout(deadline);
-    recording.resolve({ error });
-    chunks.length = 0;
-    stop();
-    releaseMicrophone();
-  };
-
-  recorder.addEventListener("dataavailable", ({ data }) => {
-    if (data.size > 0) chunks.push(data);
-  });
-  recorder.addEventListener("error", () => abort(new Error("録音中に問題が発生しました。")));
-  recorder.addEventListener("stop", () => {
-    clearTimeout(deadline);
-    releaseMicrophone();
-    recording.resolve({ blob: new Blob(chunks, { type: recorder.mimeType }) });
-    chunks.length = 0;
-  });
-  for (const track of tracks) {
-    track.addEventListener("ended", () => abort(new Error("録音中にマイクの接続が切れました。")), {
-      once: true,
+    const sampleRate = stream.getAudioTracks()[0]?.getSettings().sampleRate;
+    context = sampleRate ? new AudioContext({ sampleRate }) : new AudioContext();
+    stage = "worklet";
+    await context.audioWorklet.addModule(pcmRecorder);
+    await context.resume();
+    stage = "archive-start";
+    const id = await archive.start(context.sampleRate);
+    return capture(context, id);
+  } catch (error) {
+    console.warn("[nagi-recording] Could not start", {
+      stage,
+      errorName: error instanceof Error ? error.name : "unknown",
     });
+    release();
+    void context?.close().catch(() => undefined);
+    throw new Error("録音の保存を開始できませんでした。");
   }
-  try {
-    recorder.start();
-  } catch {
-    releaseMicrophone();
-    throw new Error("録音を開始できませんでした。");
-  }
-  deadline = setTimeout(
-    () => abort(new Error("録音は5分までです。内容を分けて話してください。")),
-    MAX_DURATION_MS,
-  );
 
-  const locale = "ja-JP";
-  const prepared = speech.prepare(locale).catch(() => null);
+  function capture(audio: AudioContext, id: string): ZenSpeechRecording {
+    if (!archive || !speech) throw new Error("録音を開始できませんでした。");
+    const rate = audio.sampleRate;
+    const source = audio.createMediaStreamSource(stream);
+    const node = new AudioWorkletNode(audio, "nagi-pcm-recorder", {
+      channelCount: 1,
+      channelCountMode: "explicit",
+      numberOfOutputs: 1,
+    });
+    const chunks: Float32Array[] = [];
+    const closed = Promise.withResolvers<void>();
+    let writing = Promise.resolve();
+    let sequence = 0;
+    let pending = 0;
+    let storageFailed = false;
+    let stop: Promise<void> | undefined;
+    let finished: Promise<string> | undefined;
+    let status: EndStatus = "finished";
+    let failure: Error | undefined;
+    const saveError = () =>
+      new Error("録音の保存が途中で止まりました。保存済みの音声は残っています。");
+    const halt = (next: EndStatus, error?: Error): Promise<void> => {
+      if (next !== "finished") status = next;
+      failure ??= error;
+      if (stop) return stop;
+      clearTimeout(timeout);
+      node.port.postMessage("seal", []);
+      const deadline = setTimeout(() => {
+        status = "interrupted";
+        failure ??= saveError();
+        closed.resolve();
+      }, 1000);
+      stop = closed.promise.then(async () => {
+        clearTimeout(deadline);
+        source.disconnect();
+        node.disconnect();
+        node.port.close();
+        release();
+        await audio.close().catch(() => undefined);
+        await writing;
+        await archive.seal({ id, status }).catch(() => {
+          failure ??= saveError();
+        });
+      });
+      return stop;
+    };
 
-  const finish = async (): Promise<string> => {
-    stop();
-    const result = await recording.promise;
-    if (cancelled) throw abortError();
-    if ("error" in result) throw result.error;
-    if (result.blob.size === 0) return "";
-    const preparation = await prepared;
-    if (cancelled) throw abortError();
-    if (!preparation?.ok) {
-      throw new Error("日本語の文字起こしを準備できませんでした。");
+    node.port.onmessage = ({ data }: MessageEvent<Float32Array | "sealed">) => {
+      if (data === "sealed") {
+        closed.resolve();
+        return;
+      }
+      if (storageFailed) return;
+      if (pending >= MAX_PENDING_CHUNKS) {
+        storageFailed = true;
+        void halt("interrupted", saveError());
+        return;
+      }
+      const index = sequence++;
+      pending++;
+      writing = writing.then(async () => {
+        try {
+          if (storageFailed && chunks.length !== index) return;
+          const pcm = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+          await archive.append({ id, sequence: index, pcm });
+          chunks.push(data);
+        } catch {
+          storageFailed = true;
+          void halt("interrupted", saveError());
+        } finally {
+          pending--;
+        }
+      });
+    };
+    node.addEventListener("processorerror", () => {
+      closed.resolve();
+      void halt("interrupted", new Error("録音中に問題が発生しました。"));
+    });
+    for (const track of tracks) {
+      track.addEventListener(
+        "ended",
+        () => {
+          void halt("interrupted", new Error("録音中にマイクの接続が切れました。"));
+        },
+        { once: true },
+      );
     }
-    const pcm = await decodeMonoSpeech(result.blob).catch(() => {
-      throw new Error("録音した音声を読み取れませんでした。");
-    });
-    if (cancelled) throw abortError();
-    const transcript = await speech
-      .transcribe({
-        locale: preparation.value,
-        pcm: new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength),
-      })
-      .catch(() => null);
-    if (cancelled) throw abortError();
-    if (!transcript?.ok) throw new Error("文字起こしができませんでした。");
-    return cleanJapaneseSpeech(
-      repairJapaneseProsody(transcript.value, transcript.timings ?? [], pcm).trim(),
-    );
-  };
+    const timeout = setTimeout(() => {
+      void halt("interrupted", new Error("録音は5分までです。内容を分けて話してください。"));
+    }, MAX_DURATION_MS);
 
-  return {
-    finish: () => (finished ??= finish()),
-    cancel: () => {
-      cancelled = true;
-      abort(abortError());
-    },
-  };
+    node.connect(audio.destination);
+    source.connect(node);
+    const prepared = speech.prepare("ja-JP").catch(() => null);
+    const transcribe = async () => {
+      await halt("finished");
+      if (status === "cancelled") throw new DOMException("録音を取り消しました。", "AbortError");
+      if (failure) throw failure;
+      const preparation = await prepared;
+      if (!preparation?.ok) throw new Error("日本語の文字起こしを準備できませんでした。");
+      const pcm = await toSpeechPcm(chunks, rate);
+      if (pcm.length === 0) return "";
+      const transcript = await speech
+        .transcribe({
+          locale: preparation.value,
+          pcm: new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength),
+        })
+        .catch(() => null);
+      if (!transcript?.ok) throw new Error("文字起こしができませんでした。");
+      return cleanJapaneseSpeech(
+        repairJapaneseProsody(transcript.value, transcript.timings ?? [], pcm).trim(),
+      );
+    };
+
+    return {
+      finish: () => (finished ??= transcribe()),
+      cancel: () => {
+        void halt("cancelled");
+      },
+    };
+  }
 }

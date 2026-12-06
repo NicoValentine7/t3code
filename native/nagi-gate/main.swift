@@ -16,12 +16,21 @@ func runCommand(_ args: [String], files: GateFiles, now: Date = Date()) throws {
         try files.write(manual, as: overrideName)
     case "active", "auto":
         guard args.count == 1 else { throw Usage() }
-        let manual = GateOverride(mode: .active, until: command == "active" ? nil : now)
+        let published: GateState? = try files.read("nagi-gate-state.json")
+        let previous = try files.inputs().state(at: now)
+        let deadline = previous.mode == .writeOnly ? previous.until :
+            (published?.mode == .writeOnly ? published?.until : nil)
+        let relief = deadline.flatMap { now < $0 ? $0 : nil }
+        let manual = GateOverride(mode: .active, until: command == "active" ? relief : now)
         if command == "auto" { try files.write(true, as: "nagi-gate-calendar.json") }
         try files.write(manual, as: overrideName)
     case "night":
         guard args.count == 3, let night = Night(start: args[1], end: args[2]) else { throw Usage() }
         try files.write(night, as: "nagi-gate-night.json")
+        let previous = try files.inputs().manual
+        if previous?.mode == .active, previous?.until == nil {
+            try files.write(GateOverride(mode: .active, until: now), as: overrideName)
+        }
     case "record":
         guard args.count == 1, let entry = try? JSONDecoder().decode(
             DraftChange.self, from: FileHandle.standardInput.readDataToEndOfFile()

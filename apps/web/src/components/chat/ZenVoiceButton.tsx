@@ -128,7 +128,7 @@ export function ZenVoiceButton<T>({
       });
       if (queued) refused = null;
       else if (target.kind === "thread") refused = await deliver(text, target.value);
-      else refused = gt`Could not send the recording`;
+      else refused = gt`Failed to send message.`;
     } catch (error) {
       refused = describe(error);
     }

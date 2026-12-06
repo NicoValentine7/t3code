@@ -1133,6 +1133,20 @@ export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
   pcm: Schema.Uint8Array,
 });
 
+export const NagiRecordingRateSchema = Schema.Int.check(
+  Schema.isBetween({ minimum: 8000, maximum: 192000 }),
+);
+export const NagiRecordingIdSchema = Schema.String.check(Schema.isPattern(/^[a-f0-9-]{36}$/));
+export const NagiRecordingAppendSchema = Schema.Struct({
+  id: NagiRecordingIdSchema,
+  sequence: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  pcm: Schema.Uint8Array.check(Schema.makeFilter((value) => value.byteLength <= 16384)),
+});
+export const NagiRecordingSealSchema = Schema.Struct({
+  id: NagiRecordingIdSchema,
+  status: Schema.Literals(["finished", "cancelled", "interrupted"]),
+});
+
 export const NagiGateModeSchema = Schema.Literals(["active", "write_only", "briefing"]);
 export type NagiGateMode = typeof NagiGateModeSchema.Type;
 
@@ -1311,8 +1325,15 @@ export interface DesktopBridge {
   };
   preview: DesktopPreviewBridge;
   /** On-device dictation through macOS 26 SpeechAnalyzer; absent in older desktop builds. */
+  nagiRecording?: {
+    start: (sampleRate: number) => Promise<string>;
+    append: (input: typeof NagiRecordingAppendSchema.Type) => Promise<void>;
+    seal: (input: typeof NagiRecordingSealSchema.Type) => Promise<void>;
+  };
   nagiGate?: {
     getState: () => Promise<NagiGateState | null>;
+    onStateChanged: (listener: () => void) => () => void;
+    setMode: (mode: NagiGateMode) => Promise<void>;
     queueVoiceDuringRest: (input: {
       text: string;
       recordedDuringRest: boolean;

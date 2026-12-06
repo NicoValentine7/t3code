@@ -1,4 +1,5 @@
-import { getNagiGateState, queueNagiGateVoice } from "./methods/nagiGate.ts";
+import { installNagiRecording } from "./methods/nagiRecording.ts";
+import { installNagiGate } from "./methods/nagiGate.ts";
 import { startFileDrag } from "./methods/fileDrag.ts";
 import * as Effect from "effect/Effect";
 
@@ -175,8 +176,8 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(cancelProviderAuthCallback);
   yield* ipc.handle(openSystemSettings);
   yield* ipc.handle(checkSystemPermission);
-  yield* ipc.handle(getNagiGateState);
-  yield* ipc.handle(queueNagiGateVoice);
+  yield* installNagiGate();
+  yield* installNagiRecording();
   yield* ipc.handle(appleSpeechAvailable);
   yield* ipc.handle(appleSpeechPrepare);
   yield* ipc.handle(appleSpeechTranscribe);

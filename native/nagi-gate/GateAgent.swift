@@ -67,10 +67,10 @@ final class GateAgent: NSObject {
             }
             if !delivering && now >= nextDelivery {
                 delivering = true
-                nextDelivery = now.addingTimeInterval(60)
                 let inbox = VoiceInbox(directory: files.directory)
                 Task {
-                    await Task.detached(priority: .utility) { inbox.deliverPending() }.value
+                    let delivered = await Task.detached(priority: .utility) { inbox.deliverPending() }.value
+                    self.nextDelivery = Date().addingTimeInterval(delivered ? 1 : 30)
                     self.delivering = false
                 }
             }

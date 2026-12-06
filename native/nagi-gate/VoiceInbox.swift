@@ -23,17 +23,18 @@ struct VoiceInbox: Sendable {
     }
     private let logger = Logger(subsystem: "com.fukuda.nagi-mode", category: "voice-inbox")
 
-    func deliverPending() {
+    func deliverPending() -> Bool {
         let inbox = directory.appendingPathComponent("nagi-gate-inbox")
         let entries: [URL]
         do {
             entries = try FileManager.default.contentsOfDirectory(at: inbox, includingPropertiesForKeys: nil)
         } catch CocoaError.fileReadNoSuchFile {
-            return
+            return true
         } catch {
             logger.error("Voice inbox listing failed; retry scheduled")
-            return
+            return false
         }
+        var complete = true
         for file in entries.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
             guard file.pathExtension == "txt",
                   let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent) else { continue }
@@ -42,9 +43,10 @@ struct VoiceInbox: Sendable {
                 try FileManager.default.removeItem(at: file)
             } catch {
                 logger.error("Voice inbox delivery failed; retained for retry with the same request ID")
-                break
+                complete = false
             }
         }
+        return complete
     }
 
     private func deliver(_ input: URL, id: UUID) throws {
@@ -52,6 +54,12 @@ struct VoiceInbox: Sendable {
         let project = base.appendingPathComponent("scratch", isDirectory: true)
         let start = ["thread", "start", "--base-dir", base.path, "--json", "--client-request-id",
                      id.uuidString, project.path, "-"]
+        let instruction = """
+        Nagi の休息中の音声依頼です。本人が休息の解除を依頼している場合は、ローカルで `~/.local/bin/nagi-mode active` を実行してください。
+        以下が本人の発話です。
+
+        """
+        let input = Data(instruction.utf8) + Data("\n".utf8) + (try Data(contentsOf: input))
         var result = try run(start, input: input)
         if result.status != 0, result.diagnostic.contains("No T3 Code project matches") {
             try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true,
@@ -65,13 +73,12 @@ struct VoiceInbox: Sendable {
         }
     }
 
-    private func run(_ arguments: [String], input: URL? = nil) throws -> Output {
+    private func run(_ arguments: [String], input: Data? = nil) throws -> Output {
         let home = FileManager.default.homeDirectoryForCurrentUser
         let process = Process()
         let pipe = Pipe()
         let errors = Pipe()
-        let inputFile = try input.map { try FileHandle(forReadingFrom: $0) }
-        defer { try? inputFile?.close() }
+        let stdin = Pipe()
         var environment = ProcessInfo.processInfo.environment
         environment["PATH"] = "\(home.path)/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
         if let cli {
@@ -89,10 +96,16 @@ struct VoiceInbox: Sendable {
             process.arguments = [resources.appendingPathComponent("app.asar/apps/server/dist/bin.mjs").path] + arguments
         }
         process.environment = environment
-        process.standardInput = inputFile ?? FileHandle.nullDevice
+        process.standardInput = input == nil ? FileHandle.nullDevice : stdin
         process.standardOutput = pipe
         process.standardError = errors
         try process.run()
+        if let input {
+            DispatchQueue.global().async {
+                defer { try? stdin.fileHandleForWriting.close() }
+                try? stdin.fileHandleForWriting.write(contentsOf: input)
+            }
+        }
         let diagnostics = DispatchGroup()
         let collected = OSAllocatedUnfairLock(initialState: Data())
         diagnostics.enter()
