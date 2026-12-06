@@ -2799,3 +2799,51 @@ code {
 .messages-timeline-scroll:focus-visible {
   outline: none;
 }
+
+/* T3 Zen window glass. The desktop shell puts a native macOS NSVisualEffectView
+   (Electron vibrancy "under-window") behind the page and reports it through
+   data-window-glass. Canvas tokens become a translucent tint over that material
+   so the windows behind show through softly; cards, popovers and menus stay opaque
+   for legibility. The companion is lighter, the focus window calmer and nearly
+   opaque for long reading. "Reduce transparency" falls back to the opaque palette
+   here and in the shell, which then drops vibrancy too. */
+@media (prefers-reduced-transparency: no-preference) {
+  html[data-window-glass="true"]:not([data-window-mode=""]) {
+    --window-glass-tint: var(--app-theme-canvas, var(--color-zinc-25));
+    --window-glass-alpha: 68%;
+    --window-glass-canvas: color-mix(
+      in srgb,
+      var(--window-glass-tint) var(--window-glass-alpha),
+      transparent
+    );
+    --background: var(--window-glass-canvas);
+    --app-chrome-background: var(--window-glass-canvas);
+    --sidebar: transparent;
+    /* index.html paints an inline boot color on html; glass needs it cleared. */
+    background-color: transparent !important;
+  }
+
+  html.dark[data-window-glass="true"]:not([data-window-mode=""]) {
+    --window-glass-tint: var(--app-theme-canvas, #000);
+    --window-glass-alpha: 60%;
+  }
+
+  html[data-window-glass="true"][data-window-mode="focus"] {
+    --window-glass-alpha: 90%;
+  }
+
+  html.dark[data-window-glass="true"][data-window-mode="focus"] {
+    --window-glass-alpha: 88%;
+  }
+
+  html[data-window-glass="true"]:not([data-window-mode=""]) body {
+    background-color: transparent;
+    background-image: none;
+  }
+
+  /* Nested canvases would stack tints; the sidebar shares the single window tint. */
+  html[data-window-glass="true"]:not([data-window-mode=""]) [data-app-sidebar] {
+    --background: transparent;
+    --sidebar: transparent;
+  }
+}

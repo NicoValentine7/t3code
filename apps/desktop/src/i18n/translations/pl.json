@@ -2,6 +2,13 @@
   "eb8939d7f18bd058": "Nie udało się uruchomić T3 Code",
   "eb7a98801da6a8d7": "Ten katalog domowy T3 jest niedostępny",
   "0d4569fb5cff90e0": "Sprawdzanie, czy jest nowsza wersja…",
+  "e25c00b549ccab7e": [
+    "Dostępna jest wersja ",
+    ["version"],
+    ". Zbuduj fork ponownie za pomocą scripts/build-local-fork-mac.sh."
+  ],
+  "d9e8348faa4e2174": "Zobacz informacje o wydaniu",
+  "216ea0638619ec59": "Aby ponownie zbudować lokalny fork, uruchom scripts/build-local-fork-mac.sh w jego repozytorium.",
   "d9798df2bfdb7606": "Zarządzana zasada Twojej organizacji zablokowała uruchomienie T3 Code. Przekaż poniższe szczegóły administratorowi IT.",
   "c92718b6fe31d19d": "Nie udało się uruchomić T3 Code",
   "2a1bb6d6e945a5e9": "Skopiuj szczegóły",
@@ -96,6 +103,7 @@
   "a26766a65f6111e3": "Dostępna jest nowa wersja T3 Code.",
   "e63b9fa18a099b0c": ["Dostępny jest T3 Code ", ["version"], "."],
   "ea99dc48faea2f7d": ["Korzystasz z T3 Code ", ["version"], "."],
+  "6fcd65ba77aae93a": "Otwórz wątek aktualizacji",
   "e821adbeb7085e2f": "Później",
   "6b1b0f96f8c91702": "Pobieranie aktualizacji",
   "c9d7dc5db1cde9e3": "Nowa wersja T3 Code już się pobiera.",
@@ -145,6 +153,7 @@
   "cc423ba542c74378": "Odśwież",
   "f3ff0e3448460f67": "Wymuś odświeżenie",
   "27887a295c8c4ffa": "Przełącz narzędzia deweloperskie",
+  "a865be538784f27b": "Przełącz widok skupienia",
   "3f9808d216329e7f": "Rzeczywisty rozmiar",
   "02adc8412a6aa3bf": "Powiększ",
   "5cba23e34a00dd4f": "Zmniejsz",
@@ -159,13 +168,5 @@
   "699e785bd8e7ccee": "Kopiuj adres e-mail",
   "7b82ecc522028dbb": "Kopiuj obraz",
   "a99041bf11de0677": "Konfiguracja pulpitu",
-  "4188ef53a7b02ef1": "Obrazy",
-  "e25c00b549ccab7e": [
-    "Dostępna jest wersja ",
-    ["version"],
-    ". Zbuduj fork ponownie za pomocą scripts/build-local-fork-mac.sh."
-  ],
-  "d9e8348faa4e2174": "Zobacz informacje o wydaniu",
-  "216ea0638619ec59": "Aby ponownie zbudować lokalny fork, uruchom scripts/build-local-fork-mac.sh w jego repozytorium.",
-  "6fcd65ba77aae93a": "Otwórz wątek aktualizacji"
+  "4188ef53a7b02ef1": "Obrazy"
 }

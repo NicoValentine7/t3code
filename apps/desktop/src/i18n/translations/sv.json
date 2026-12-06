@@ -2,6 +2,13 @@
   "eb8939d7f18bd058": "T3 Code kunde inte starta",
   "eb7a98801da6a8d7": "Den här T3-hemkatalogen är inte tillgänglig",
   "0d4569fb5cff90e0": "Söker efter en nyare version…",
+  "e25c00b549ccab7e": [
+    "Version ",
+    ["version"],
+    " finns tillgänglig. Bygg om forken med scripts/build-local-fork-mac.sh."
+  ],
+  "d9e8348faa4e2174": "Visa versionsinformation",
+  "216ea0638619ec59": "Bygg om den lokala forken genom att köra scripts/build-local-fork-mac.sh i dess kodförråd.",
   "d9798df2bfdb7606": "Din organisations hanterade policy hindrade T3 Code från att starta. Skicka informationen nedan till din IT-administratör.",
   "c92718b6fe31d19d": "T3 Code kunde inte starta",
   "2a1bb6d6e945a5e9": "Kopiera detaljer",
@@ -96,6 +103,7 @@
   "a26766a65f6111e3": "En ny version av T3 Code är tillgänglig.",
   "e63b9fa18a099b0c": ["T3 Code ", ["version"], " är tillgänglig."],
   "ea99dc48faea2f7d": ["Du kör T3 Code ", ["version"], "."],
+  "6fcd65ba77aae93a": "Öppna uppdateringstråden",
   "e821adbeb7085e2f": "Senare",
   "6b1b0f96f8c91702": "Uppdateringen laddas ner",
   "c9d7dc5db1cde9e3": "En ny version av T3 Code laddas redan ner.",
@@ -145,6 +153,7 @@
   "cc423ba542c74378": "Läs in igen",
   "f3ff0e3448460f67": "Tvinga omladdning",
   "27887a295c8c4ffa": "Växla utvecklarverktyg",
+  "a865be538784f27b": "Växla fokusvy",
   "3f9808d216329e7f": "Verklig storlek",
   "02adc8412a6aa3bf": "Zooma in",
   "5cba23e34a00dd4f": "Zooma ut",
@@ -159,13 +168,5 @@
   "699e785bd8e7ccee": "Kopiera e-postadress",
   "7b82ecc522028dbb": "Kopiera bild",
   "a99041bf11de0677": "Skrivbordskonfiguration",
-  "4188ef53a7b02ef1": "Bilder",
-  "e25c00b549ccab7e": [
-    "Version ",
-    ["version"],
-    " finns tillgänglig. Bygg om forken med scripts/build-local-fork-mac.sh."
-  ],
-  "d9e8348faa4e2174": "Visa versionsinformation",
-  "216ea0638619ec59": "Bygg om den lokala forken genom att köra scripts/build-local-fork-mac.sh i dess kodförråd.",
-  "6fcd65ba77aae93a": "Öppna uppdateringstråden"
+  "4188ef53a7b02ef1": "Bilder"
 }

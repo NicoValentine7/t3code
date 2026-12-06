@@ -30,6 +30,12 @@ vi.mock("electron", async (importOriginal) => ({
   },
 }));
 
+// These upstream scenarios cover the ordinary window; WindowMode.test.ts covers the T3 Zen companion.
+vi.mock("./WindowMode.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./WindowMode.ts")>()),
+  initialWindowMode: () => "focus",
+}));
+
 import * as DesktopAssets from "../app/DesktopAssets.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -130,8 +136,11 @@ function makeFakeBrowserWindow() {
       windowListeners.set(eventName, listener);
     }),
     restore: vi.fn(),
+    setAlwaysOnTop: vi.fn(),
     setBackgroundColor: vi.fn(),
     setAutoHideCursor: vi.fn(),
+    setVibrancy: vi.fn(),
+    setVisibleOnAllWorkspaces: vi.fn(),
     setFullScreen: vi.fn(),
     setOpacity: vi.fn(),
     setTitle: vi.fn(),

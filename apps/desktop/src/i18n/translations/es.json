@@ -2,6 +2,13 @@
   "eb8939d7f18bd058": "T3 Code no pudo iniciarse",
   "eb7a98801da6a8d7": "Este directorio de T3 no está disponible",
   "0d4569fb5cff90e0": "Buscando una versión más reciente…",
+  "e25c00b549ccab7e": [
+    "La versión ",
+    ["version"],
+    " está disponible. Recompila el fork con scripts/build-local-fork-mac.sh."
+  ],
+  "d9e8348faa4e2174": "Ver notas de la versión",
+  "216ea0638619ec59": "Para recompilar el fork local, ejecuta scripts/build-local-fork-mac.sh en su repositorio.",
   "d9798df2bfdb7606": "La política gestionada de tu organización impidió que T3 Code se iniciara. Envía los detalles de abajo a tu administrador de TI.",
   "c92718b6fe31d19d": "T3 Code no pudo iniciarse",
   "2a1bb6d6e945a5e9": "Copiar detalles",
@@ -96,6 +103,7 @@
   "a26766a65f6111e3": "Hay una nueva versión de T3 Code disponible.",
   "e63b9fa18a099b0c": ["T3 Code ", ["version"], " está disponible."],
   "ea99dc48faea2f7d": ["Estás usando T3 Code ", ["version"], "."],
+  "6fcd65ba77aae93a": "Abrir hilo de actualización",
   "e821adbeb7085e2f": "Más tarde",
   "6b1b0f96f8c91702": "Descargando actualización",
   "c9d7dc5db1cde9e3": "Ya se está descargando una nueva versión de T3 Code.",
@@ -145,6 +153,7 @@
   "cc423ba542c74378": "Recargar",
   "f3ff0e3448460f67": "Forzar recarga",
   "27887a295c8c4ffa": "Mostrar u ocultar las herramientas de desarrollo",
+  "a865be538784f27b": "Alternar vista de enfoque",
   "3f9808d216329e7f": "Tamaño real",
   "02adc8412a6aa3bf": "Acercar",
   "5cba23e34a00dd4f": "Alejar",
@@ -159,13 +168,5 @@
   "699e785bd8e7ccee": "Copiar dirección de correo",
   "7b82ecc522028dbb": "Copiar imagen",
   "a99041bf11de0677": "Configuración de escritorio",
-  "4188ef53a7b02ef1": "Imágenes",
-  "e25c00b549ccab7e": [
-    "La versión ",
-    ["version"],
-    " está disponible. Recompila el fork con scripts/build-local-fork-mac.sh."
-  ],
-  "d9e8348faa4e2174": "Ver notas de la versión",
-  "216ea0638619ec59": "Para recompilar el fork local, ejecuta scripts/build-local-fork-mac.sh en su repositorio.",
-  "6fcd65ba77aae93a": "Abrir hilo de actualización"
+  "4188ef53a7b02ef1": "Imágenes"
 }

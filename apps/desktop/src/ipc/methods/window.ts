@@ -49,6 +49,7 @@ import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
 import * as MacPermissions from "../../permissions/MacPermissions.ts";
+import * as WindowMode from "../../window/WindowMode.ts";
 import { safariPermissionCheck } from "../../preview/BrowserImport/SafariPermission.ts";
 import { m } from "../../i18n/messages.ts";
 import * as IpcChannels from "../channels.ts";
@@ -158,6 +159,43 @@ export const getWindowFullscreenState = DesktopIpc.makeSyncIpcMethod({
     const electronWindow = yield* ElectronWindow.ElectronWindow;
     const window = yield* electronWindow.currentMainOrFirst;
     return Option.isSome(window) && window.value.isFullScreen();
+  }),
+});
+
+const DesktopWindowModeStateSchema = Schema.Struct({
+  mode: Schema.Literals(["companion", "focus"]),
+  glass: Schema.Boolean,
+});
+
+export const getWindowModeState = DesktopIpc.makeSyncIpcMethod({
+  channel: IpcChannels.GET_WINDOW_MODE_STATE_CHANNEL,
+  result: DesktopWindowModeStateSchema,
+  handler: Effect.fn("desktop.ipc.window.getWindowModeState")(function* () {
+    const electronWindow = yield* ElectronWindow.ElectronWindow;
+    const window = yield* electronWindow.main;
+    if (Option.isNone(window) || window.value.isDestroyed()) {
+      return { mode: "focus" as const, glass: false };
+    }
+    return WindowMode.getState(window.value);
+  }),
+});
+
+export const toggleWindowMode = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.TOGGLE_WINDOW_MODE_CHANNEL,
+  payload: Schema.Undefined,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.window.toggleWindowMode")(function* (_input, event) {
+    const electronWindow = yield* ElectronWindow.ElectronWindow;
+    const window = yield* electronWindow.main;
+    if (
+      event === undefined ||
+      Option.isNone(window) ||
+      window.value.isDestroyed() ||
+      window.value.webContents.id !== event.sender.id
+    ) {
+      return;
+    }
+    WindowMode.toggle(window.value);
   }),
 });
 

@@ -366,6 +366,7 @@ import {
 } from "./chat/ThreadErrorBanner";
 import { QueuedRunsControl, type QueuedRunsControlHandle } from "./chat/QueuedRunsControl";
 import { ZenStatusBand } from "./chat/ZenStatusBand";
+import { WindowModeToggle } from "./chat/WindowModeToggle";
 import { isZenComposerRevealShortcut, useZenSlimStore, zenComposerVisible } from "../zenSlimStore";
 import { useThreadLinkedPullRequest } from "./pullRequest/useThreadLinkedPullRequest";
 import { useProactivePanels } from "../hooks/useProactivePanels";
@@ -3782,6 +3783,7 @@ export default function ChatView(props: ChatViewProps) {
                 compact
               />
             ) : null}
+            <WindowModeToggle className="ms-1" />
           </header>
         )}
 

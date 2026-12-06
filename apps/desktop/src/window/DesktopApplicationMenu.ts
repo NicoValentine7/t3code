@@ -69,6 +69,16 @@ const runMainContentsCommand = Effect.fn("desktop.menu.runMainContentsCommand")(
   yield* desktopWindow.runMainContentsCommand(command);
 });
 
+const toggleMainWindowMode = Effect.fn("desktop.menu.toggleMainWindowMode")(
+  function* (): Effect.fn.Return<void, never, DesktopWindow.DesktopWindow> {
+    const desktopWindow = yield* DesktopWindow.DesktopWindow;
+    yield* desktopWindow.toggleMainWindowMode;
+  },
+);
+
+/** ⌘⌥F: free in the app keymap (⌘⇧E is composer effort) and in the menu bar. */
+const TOGGLE_WINDOW_MODE_ACCELERATOR = "CmdOrCtrl+Alt+F";
+
 const trackLabel = (channel: DesktopUpdateChannel) =>
   channel === "nightly"
     ? m(msg({ context: "release track" })`Nightly`)
@@ -332,6 +342,18 @@ export const make = Effect.gen(function* () {
             click: mainContentsClick("toggleDevTools"),
           },
           { type: "separator" },
+          ...(environment.platform === "darwin"
+            ? [
+                {
+                  label: m(msg("Toggle Focus View")),
+                  accelerator: TOGGLE_WINDOW_MODE_ACCELERATOR,
+                  click: () => {
+                    runMenuEffect("toggle-window-mode", toggleMainWindowMode());
+                  },
+                },
+                { type: "separator" as const },
+              ]
+            : []),
           { label: m(msg("Actual Size")), accelerator: "CmdOrCtrl+0", click: zoomClick("reset") },
           { label: m(msg("Zoom In")), accelerator: "CmdOrCtrl+=", click: zoomClick("in") },
           {

@@ -52,6 +52,7 @@ import { makeQuitShortcutHandler } from "./QuitHold.ts";
 import { copyContextMenuImage } from "./ContextMenuImage.ts";
 import { installMainWindowRemoteRequestHeaderPolicy } from "./RemoteRequestHeaders.ts";
 import { resolveSpellCheckerLanguages } from "./SpellCheckerLanguages.ts";
+import * as WindowMode from "./WindowMode.ts";
 
 const TITLEBAR_HEIGHT = 40;
 
@@ -153,6 +154,8 @@ export class DesktopWindow extends Context.Service<
     readonly zoomMain: (direction: MainWindowZoomDirection) => Effect.Effect<void>;
     readonly runMainContentsCommand: (command: MainWindowContentsCommand) => Effect.Effect<void>;
     readonly syncAppearance: Effect.Effect<void>;
+    /** T3 Zen: switches the main window between the glass companion and the focus window. */
+    readonly toggleMainWindowMode: Effect.Effect<void>;
   }
 >()("@t3tools/desktop/window/DesktopWindow") {}
 
@@ -368,7 +371,11 @@ function syncWindowAppearance(
       return;
     }
 
-    window.setBackgroundColor(getInitialWindowBackgroundColor(shouldUseDarkColors));
+    const opaqueBackground = getInitialWindowBackgroundColor(shouldUseDarkColors);
+    // Glass windows keep a transparent backing so the native vibrancy material shows through.
+    if (!WindowMode.syncAppearance(window, opaqueBackground)) {
+      window.setBackgroundColor(opaqueBackground);
+    }
     const { titleBarOverlay } = getWindowTitleBarOptions(shouldUseDarkColors, platform);
     if (hasTitleBarOverlay && typeof titleBarOverlay === "object") {
       window.setTitleBarOverlay(titleBarOverlay);
@@ -490,14 +497,31 @@ export const make = Effect.gen(function* () {
       yield* logWindowWarning("saved main window bounds could not be restored; using defaults");
     }
     if (yield* Ref.get(desktopState.quitting)) return Option.none();
+    const windowMode = WindowMode.initialWindowMode(environment.platform);
+    const focusBounds = "x" in initialBounds ? initialBounds : null;
+    const constructorBounds =
+      windowMode === "companion"
+        ? yield* Effect.sync(() => {
+            try {
+              const display =
+                focusBounds === null
+                  ? Electron.screen.getPrimaryDisplay()
+                  : Electron.screen.getDisplayMatching(focusBounds);
+              return WindowMode.resolveCompanionBounds(display.workArea, null);
+            } catch {
+              return WindowMode.COMPANION_WINDOW_SIZE;
+            }
+          })
+        : initialBounds;
     const window = yield* electronWindow.create({
-      ...initialBounds,
+      ...constructorBounds,
       minWidth: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.width,
       minHeight: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.height,
       show: false,
       autoHideMenuBar: true,
       ...(environment.platform === "darwin" ? { disableAutoHideCursor: true } : {}),
       backgroundColor: getInitialWindowBackgroundColor(shouldUseDarkColors),
+      ...WindowMode.constructorOptions(environment.platform, windowMode),
       ...iconOption,
       title: environment.displayName,
       ...getWindowTitleBarOptions(shouldUseDarkColors, environment.platform),
@@ -520,6 +544,12 @@ export const make = Effect.gen(function* () {
     }
 
     pendingMainReveals.set(window, Effect.void);
+    WindowMode.install(window, {
+      platform: environment.platform,
+      mode: windowMode,
+      opaqueBackground: getInitialWindowBackgroundColor(shouldUseDarkColors),
+      focusBounds,
+    });
     yield* rendererHistory.register(window.webContents, { surface: "main" });
     if (environment.platform === "darwin") {
       window.setAutoHideCursor(false);
@@ -564,7 +594,8 @@ export const make = Effect.gen(function* () {
       : (readPersistableState()?.bounds ?? null);
     const fallbackWindowMaximized = persistedSettings.mainWindowMaximized;
     const persistCurrentBounds = (): Fiber.Fiber<void, never> | undefined => {
-      if (!boundsPersistenceEnabled) {
+      // The saved frame is the focus window; the companion is always re-docked at launch.
+      if (!boundsPersistenceEnabled || WindowMode.isCompanion(window)) {
         return pendingBoundsPersistFiber;
       }
       const state = readPersistableState();
@@ -584,6 +615,7 @@ export const make = Effect.gen(function* () {
       return pendingBoundsPersistFiber;
     };
     const scheduleBoundsPersist = () => {
+      if (WindowMode.isCompanion(window)) return;
       const state = readPersistableState();
       if (
         !boundsPersistenceEnabled &&
@@ -1062,7 +1094,9 @@ export const make = Effect.gen(function* () {
       firstRevealComplete = true;
       pendingMainReveals.delete(window);
       window.webContents.setBackgroundThrottling(true);
-      if (persistedSettings.mainWindowMaximized) window.maximize();
+      if (persistedSettings.mainWindowMaximized && !WindowMode.isCompanion(window)) {
+        window.maximize();
+      }
       yield* electronWindow.reveal(window);
       yield* dismissConnectingSplash;
     });
@@ -1319,6 +1353,11 @@ export const make = Effect.gen(function* () {
       else if (command === "forceReload") webContents.reloadIgnoringCache();
       else webContents.toggleDevTools();
     }),
+    toggleMainWindowMode: Effect.gen(function* () {
+      const window = yield* electronWindow.main;
+      if (Option.isNone(window) || window.value.isDestroyed()) return;
+      WindowMode.toggle(window.value);
+    }).pipe(Effect.withSpan("desktop.window.toggleMainWindowMode")),
     syncAppearance: Effect.gen(function* () {
       const shouldUseDarkColors = yield* electronTheme.shouldUseDarkColors;
       yield* electronWindow.syncAllAppearance((window, { titleBarOverlay }) =>

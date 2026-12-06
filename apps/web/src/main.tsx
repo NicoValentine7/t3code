@@ -11,9 +11,13 @@ import { startAppServices } from "./appInit";
 import { AppRoot } from "./AppRoot";
 import { whenLocaleReady } from "./i18n/runtime";
 import { chunkLoadState } from "./lib/chunkReloadGuard";
+import { installDesktopWindowMode } from "./lib/desktopWindowMode";
 
 const stopTrackingKeyboardLayout = trackKeyboardLayout();
 import.meta.hot?.dispose(stopTrackingKeyboardLayout);
+// Glass tokens must be on <html> before first paint, or the companion flashes an opaque canvas.
+const stopDesktopWindowMode = installDesktopWindowMode();
+if (stopDesktopWindowMode) import.meta.hot?.dispose(stopDesktopWindowMode);
 
 const router = startAppServices();
 

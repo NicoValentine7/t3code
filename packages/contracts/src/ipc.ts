@@ -1123,6 +1123,14 @@ export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
 export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
+export type DesktopWindowMode = "companion" | "focus";
+
+export interface DesktopWindowModeState {
+  readonly mode: DesktopWindowMode;
+  /** True when native window vibrancy shows through and the renderer should use glass tokens. */
+  readonly glass: boolean;
+}
+
 export interface DesktopBridge {
   getAppBranding: () => DesktopAppBranding | null;
   getDatabaseMigrationProgress?: () => Promise<DatabaseMigrationProgress | null>;
@@ -1234,6 +1242,10 @@ export interface DesktopBridge {
   onQuitShortcut: (listener: (event: QuitShortcutHintEvent) => void) => () => void;
   getWindowFullscreenState: () => boolean;
   onWindowFullscreenStateChange: (listener: (fullscreen: boolean) => void) => () => void;
+  /** T3 Zen: compact always-on-top glass companion or large focus window. Optional for older shells. */
+  getWindowModeState?: () => DesktopWindowModeState;
+  onWindowModeStateChange?: (listener: (state: DesktopWindowModeState) => void) => () => void;
+  toggleWindowMode?: () => Promise<void>;
   getWindowZoomFactor: () => number;
   getUpdateState: () => Promise<DesktopUpdateState>;
   /** `minimumVersion` is a track switch's checked release; nothing older is offered after. */

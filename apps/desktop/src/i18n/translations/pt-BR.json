@@ -2,6 +2,13 @@
   "eb8939d7f18bd058": "O T3 Code não conseguiu iniciar",
   "eb7a98801da6a8d7": "Este T3 home não está disponível",
   "0d4569fb5cff90e0": "Verificando se há uma versão mais recente…",
+  "e25c00b549ccab7e": [
+    "A versão ",
+    ["version"],
+    " está disponível. Recompile o fork com scripts/build-local-fork-mac.sh."
+  ],
+  "d9e8348faa4e2174": "Ver notas da versão",
+  "216ea0638619ec59": "Para recompilar o fork local, execute scripts/build-local-fork-mac.sh no repositório dele.",
   "d9798df2bfdb7606": "A política gerenciada da sua organização impediu o T3 Code de iniciar. Envie os detalhes abaixo para o administrador de TI.",
   "c92718b6fe31d19d": "O T3 Code não pôde iniciar",
   "2a1bb6d6e945a5e9": "Copiar detalhes",
@@ -99,6 +106,7 @@
   "a26766a65f6111e3": "Há uma nova versão do T3 Code disponível.",
   "e63b9fa18a099b0c": ["O T3 Code ", ["version"], " está disponível."],
   "ea99dc48faea2f7d": ["Você está usando o T3 Code ", ["version"], "."],
+  "6fcd65ba77aae93a": "Abrir conversa de atualização",
   "e821adbeb7085e2f": "Depois",
   "6b1b0f96f8c91702": "Baixando atualização",
   "c9d7dc5db1cde9e3": "Uma nova versão do T3 Code já está sendo baixada.",
@@ -148,6 +156,7 @@
   "cc423ba542c74378": "Recarregar",
   "f3ff0e3448460f67": "Forçar recarregamento",
   "27887a295c8c4ffa": "Alternar ferramentas do desenvolvedor",
+  "a865be538784f27b": "Alternar visão de foco",
   "3f9808d216329e7f": "Tamanho real",
   "02adc8412a6aa3bf": "Aumentar zoom",
   "5cba23e34a00dd4f": "Diminuir zoom",
@@ -162,13 +171,5 @@
   "699e785bd8e7ccee": "Copiar endereço de e-mail",
   "7b82ecc522028dbb": "Copiar imagem",
   "a99041bf11de0677": "Configuração do desktop",
-  "4188ef53a7b02ef1": "Imagens",
-  "e25c00b549ccab7e": [
-    "A versão ",
-    ["version"],
-    " está disponível. Recompile o fork com scripts/build-local-fork-mac.sh."
-  ],
-  "d9e8348faa4e2174": "Ver notas da versão",
-  "216ea0638619ec59": "Para recompilar o fork local, execute scripts/build-local-fork-mac.sh no repositório dele.",
-  "6fcd65ba77aae93a": "Abrir conversa de atualização"
+  "4188ef53a7b02ef1": "Imagens"
 }

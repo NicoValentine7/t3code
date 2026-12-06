@@ -1,4 +1,5 @@
 import type {
+  DesktopWindowModeState,
   DesktopBridge,
   DesktopPreviewAnnotationVoiceEvent,
   DesktopPreviewFindResultEvent,
@@ -21,6 +22,15 @@ const SNAP_SHOT_EVENT_TYPES = new Set([
   "failed",
   "shortcut-changed",
 ]);
+function isWindowModeState(value: unknown): value is DesktopWindowModeState {
+  if (typeof value !== "object" || value === null) return false;
+  const candidate = value as { mode?: unknown; glass?: unknown };
+  return (
+    (candidate.mode === "companion" || candidate.mode === "focus") &&
+    typeof candidate.glass === "boolean"
+  );
+}
+
 function isSnapShotEvent(value: unknown): value is DesktopSnapShotEvent {
   if (typeof value !== "object" || value === null) return false;
   const { type, id } = value as { type?: unknown; id?: unknown };
@@ -338,6 +348,20 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       ipcRenderer.removeListener(IpcChannels.WINDOW_FULLSCREEN_STATE_CHANNEL, wrappedListener);
     };
   },
+  getWindowModeState: () => {
+    const state: unknown = ipcRenderer.sendSync(IpcChannels.GET_WINDOW_MODE_STATE_CHANNEL);
+    return isWindowModeState(state) ? state : { mode: "focus", glass: false };
+  },
+  onWindowModeStateChange: (listener) => {
+    const wrappedListener = (_event: Electron.IpcRendererEvent, state: unknown) => {
+      if (isWindowModeState(state)) listener(state);
+    };
+    ipcRenderer.on(IpcChannels.WINDOW_MODE_STATE_CHANNEL, wrappedListener);
+    return () => {
+      ipcRenderer.removeListener(IpcChannels.WINDOW_MODE_STATE_CHANNEL, wrappedListener);
+    };
+  },
+  toggleWindowMode: () => ipcRenderer.invoke(IpcChannels.TOGGLE_WINDOW_MODE_CHANNEL, undefined),
   getUpdateState: () => ipcRenderer.invoke(IpcChannels.UPDATE_GET_STATE_CHANNEL),
   setUpdateChannel: (channel, minimumVersion) =>
     ipcRenderer.invoke(IpcChannels.UPDATE_SET_CHANNEL_CHANNEL, { channel, minimumVersion }),
