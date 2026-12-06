@@ -126,12 +126,31 @@ final class GateAgent: NSObject {
         hide(app)
     }
 
+    nonisolated private static let hideExemptBundleIdentifiers: Set<String> = [
+        "com.fukuda.voicebar",
+        "com.fukuda.nagi-t3", // Also used by Nagi T3 (Stable) on macOS.
+        "com.fukuda.nagi-t3.stable",
+        "com.apple.finder",
+        "com.apple.systempreferences",
+        "com.apple.Preferences",
+        "com.apple.SecurityAgent",
+        "com.apple.CoreServicesUIAgent",
+        "com.apple.coreservices.uiagent",
+        "com.apple.tcc.AuthorizationPromptService",
+        "com.apple.UserNotificationCenter",
+        "com.apple.systemevents",
+    ]
+
+    nonisolated static func isExemptFromHiding(_ bundleIdentifier: String?, ownBundleIdentifier: String?) -> Bool {
+        if bundleIdentifier == ownBundleIdentifier { return true }
+        guard let bundleIdentifier else { return false }
+        return hideExemptBundleIdentifiers.contains(bundleIdentifier)
+    }
+
     private func hide(_ app: NSRunningApplication) {
         guard app.activationPolicy == .regular, !app.isHidden, !app.isTerminated,
-              app.bundleIdentifier != "com.fukuda.voicebar",
-              app.bundleIdentifier != "com.fukuda.nagi-t3",
-              app.bundleIdentifier != "com.apple.finder",
-              app.bundleIdentifier != Bundle.main.bundleIdentifier else { return }
+              !Self.isExemptFromHiding(app.bundleIdentifier, ownBundleIdentifier: Bundle.main.bundleIdentifier)
+        else { return }
         if app.hide() { hidden[app.processIdentifier] = app }
     }
 

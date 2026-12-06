@@ -52,3 +52,18 @@ try mockCLI("""
 precondition(worker.deliverPending())
 precondition(!FileManager.default.fileExists(atPath: pending.path))
 print("PASS: failed send keeps the original and retry uses the same ID before removing it")
+
+let ownBundleIdentifier = "com.fukuda.nagi-mode"
+for identifier in [
+    "com.apple.systempreferences", "com.apple.Preferences", "com.apple.SecurityAgent",
+    "com.apple.CoreServicesUIAgent", "com.apple.coreservices.uiagent", "com.apple.tcc.AuthorizationPromptService",
+    "com.apple.UserNotificationCenter", "com.apple.systemevents",
+    "com.fukuda.nagi-t3", "com.fukuda.nagi-t3.stable", "com.fukuda.voicebar",
+    "com.apple.finder", ownBundleIdentifier,
+] {
+    precondition(GateAgent.isExemptFromHiding(identifier, ownBundleIdentifier: ownBundleIdentifier), identifier)
+}
+precondition(!GateAgent.isExemptFromHiding("com.apple.Safari", ownBundleIdentifier: ownBundleIdentifier))
+precondition(!GateAgent.isExemptFromHiding(nil, ownBundleIdentifier: ownBundleIdentifier))
+precondition(GateAgent.isExemptFromHiding(nil, ownBundleIdentifier: nil))
+print("PASS: system permission UI and Nagi recovery apps are exempt from hiding")
