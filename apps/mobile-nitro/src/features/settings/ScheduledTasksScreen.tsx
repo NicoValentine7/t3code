@@ -694,6 +694,9 @@ function ScheduledTaskEditor(props: {
         ]
       : []),
     { value: "interval" as const, label: m(msg("Interval")) },
+    ...(task?.schedule.type === "cron"
+      ? [{ value: "cron" as const, label: task.schedule.expression }]
+      : []),
     ...(webhookDenial === undefined || draft.schedule.mode === "webhook"
       ? [{ value: "webhook" as const, label: m(msg("On webhook")) }]
       : []),
@@ -1123,7 +1126,7 @@ function ScheduledTaskEditor(props: {
               </Caption>
             ) : null}
           </>
-        ) : webhookDenial !== undefined && draft.enabled ? (
+        ) : draft.schedule.mode === "cron" ? null : webhookDenial !== undefined && draft.enabled ? (
           <Caption key="webhook-denied">
             {m(
               msg`${{ reason: webhookDenial }} Switch the task to a timer, or turn it off, to save it.`,
