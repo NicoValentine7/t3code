@@ -368,6 +368,7 @@ import { QueuedRunsControl, type QueuedRunsControlHandle } from "./chat/QueuedRu
 import { ZenStatusBand } from "./chat/ZenStatusBand";
 import { WindowModeToggle } from "./chat/WindowModeToggle";
 import { isZenComposerRevealShortcut, useZenSlimStore, zenComposerVisible } from "../zenSlimStore";
+import { ZenVoiceButton, zenVoiceSupported } from "./chat/ZenVoiceButton";
 import { useThreadLinkedPullRequest } from "./pullRequest/useThreadLinkedPullRequest";
 import { useProactivePanels } from "../hooks/useProactivePanels";
 import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
@@ -3441,17 +3442,62 @@ export default function ChatView(props: ChatViewProps) {
   });
   // T3 Zen: the typed composer, its model picker and the queue editor stay off screen unless a
   // decision needs them, a new draft has no other way in, or ⌘⌥K asks for them.
+  // A new draft starts by voice where the voice control exists (macOS desktop).
+  const zenAwaitingDecision =
+    activePendingApproval !== null ||
+    activePendingUserInput !== null ||
+    activeThreadShell?.hasPendingUserInput === true;
   const zenHideComposer =
     composerMounted &&
     !zenComposerVisible({
       revealed: zenComposerRevealed,
-      awaitingDecision:
-        activePendingApproval !== null ||
-        activePendingUserInput !== null ||
-        activeThreadShell?.hasPendingUserInput === true,
-      draftHero: isDraftHeroState,
+      awaitingDecision: zenAwaitingDecision,
+      draftHero: isDraftHeroState && !zenVoiceSupported,
       editingQueuedRun: queuedRunEdit.isEditing,
     });
+  const zenVoiceShown =
+    zenVoiceSupported && composerMounted && !zenAwaitingDecision && !queuedRunEdit.isEditing;
+  // T3 Zen voice-only control. The thread and send context are pinned when recording starts;
+  // the transcript rides `onSend`'s detached override so the typed draft is never read or replaced.
+  const zenVoiceRefusal = (): string | null => {
+    if (activeEnvironmentUnavailable) return gt`Not connected, so nothing was sent`;
+    if (zenAwaitingDecision) return gt`A decision is waiting, so nothing was sent`;
+    if (queuedRunEdit.isEditing) return gt`A queued message is being edited, so nothing was sent`;
+    if (composerHasNonPromptContent || promptRef.current.trim().length > 0) {
+      return gt`A typed draft is open; press ⌘⌥K to review it first`;
+    }
+    return null;
+  };
+  const zenVoicePrepare = useStableCallback(() => {
+    const refusal = zenVoiceRefusal();
+    if (refusal !== null) return { ok: false as const, reason: refusal };
+    const sendContext = composerRef.current?.getSendContext();
+    if (!sendContext) {
+      return { ok: false as const, reason: gt`Voice input is not ready on this screen` };
+    }
+    return { ok: true as const, target: { routeThreadKey, sendContext } };
+  });
+  type ZenVoiceTarget = Extract<ReturnType<typeof zenVoicePrepare>, { ok: true }>["target"];
+  const zenVoiceDeliver = useStableCallback(
+    async (text: string, target: ZenVoiceTarget): Promise<string | null> => {
+      if (currentRouteThreadKeyRef.current !== target.routeThreadKey) {
+        return gt`The screen changed while recording, so nothing was sent`;
+      }
+      const refusal = zenVoiceRefusal();
+      if (refusal !== null) return refusal;
+      // T3's own send feedback reports acceptance or errors from here.
+      await onSend(undefined, "auto", "foreground", undefined, {
+        prompt: text,
+        sendContext: {
+          ...target.sendContext,
+          prompt: text,
+          answeringPendingUserInput: false,
+          shownPendingApprovalIds: [],
+        },
+      });
+      return null;
+    },
+  );
   const queuedRunsControl =
     isServerThread && activeThread ? (
       <>
@@ -3752,6 +3798,7 @@ export default function ChatView(props: ChatViewProps) {
               activeThreadId={activeThread.id}
               isServerThread={isServerThread}
               activeThreadTitle={activeThread.title}
+              hideTitle={zenVoiceShown && zenHideComposer && isDraftHeroState}
               projectCwd={activeProject?.workspaceRoot ?? null}
               {...(activeDraftLogicalProjectKey
                 ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
@@ -4011,6 +4058,9 @@ export default function ChatView(props: ChatViewProps) {
                     <ChildThreadApprovals threadRef={activeThreadRef} />
                     {zenHideComposer ? (
                       <PinnedMessageChips threadKey={activeThreadKey} cwd={gitCwd ?? undefined} />
+                    ) : null}
+                    {zenVoiceShown ? (
+                      <ZenVoiceButton prepare={zenVoicePrepare} deliver={zenVoiceDeliver} />
                     ) : null}
                     <div className="relative" hidden={zenHideComposer}>
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>

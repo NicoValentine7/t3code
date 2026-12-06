@@ -35,6 +35,8 @@ interface ChatHeaderProps {
   activeThreadEnvironmentId: EnvironmentId;
   activeThreadId: ThreadId;
   activeThreadTitle: string;
+  /** T3 Zen voice-only start: the draft has no conversation name worth showing yet. */
+  hideTitle?: boolean | undefined;
   isServerThread: boolean;
   projectCwd: string | null;
   onOpenProjectSettings?: (() => void) | undefined;
@@ -103,6 +105,7 @@ export const ChatHeader = memo(function ChatHeader({
   activeThreadEnvironmentId,
   activeThreadId,
   activeThreadTitle,
+  hideTitle = false,
   isServerThread,
   projectCwd,
   onOpenProjectSettings,
@@ -256,6 +259,8 @@ export const ChatHeader = memo(function ChatHeader({
           onFocus={(event) => event.currentTarget.select()}
           onKeyDown={handleRenameKeyDown}
         />
+      ) : hideTitle ? (
+        <span aria-hidden className="min-w-0 flex-1" />
       ) : isServerThread ? (
         <SharedTooltipTrigger
           render={
