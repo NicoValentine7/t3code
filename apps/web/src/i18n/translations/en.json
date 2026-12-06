@@ -21637,5 +21637,20 @@
   "8a7fde7c3ead39fc": "Review guide ready",
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
-  "f105ebba00bd4f07": "Could not start a review guide"
+  "f105ebba00bd4f07": "Could not start a review guide",
+  "2e253171b05b7102": "Not connected, so nothing was sent",
+  "0e6f10e260e178a0": "A decision is waiting, so nothing was sent",
+  "a31d83294738f5a1": "A queued message is being edited, so nothing was sent",
+  "3b8dda9153369505": "A typed draft is open; press ⌘⌥K to review it first",
+  "6ab36ca1b068a1ea": "Voice input is not ready on this screen",
+  "bde709c4c43387c2": "The screen changed while recording, so nothing was sent",
+  "c398e212010535ba": ["Could not start recording: ", ["_gt_1"]],
+  "b21d7dbfb2ca8f4a": ["Transcription failed: ", ["_gt_1"]],
+  "84d440fc3669a51f": "Heard nothing, so nothing was sent",
+  "3735a57861eb84b4": "Cancelled, nothing was sent",
+  "9166ed76cd616feb": "Stop and send",
+  "6dba81751a0a8df2": "Speak",
+  "9eea9b96a68fb2eb": "Cancel recording",
+  "ec3273843492e805": "Listening, click again to send",
+  "4fd2650e76e97386": "Transcribing"
 }
