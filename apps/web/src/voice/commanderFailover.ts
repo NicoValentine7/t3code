@@ -52,10 +52,9 @@ export function resolveCommanderCandidates(
   source: CommanderEnvironment & { readonly remote: ReadonlyArray<CommanderEnvironment> },
   now: number,
 ): ReadonlyArray<CommanderCandidate> {
-  const remote = [
-    ...source.remote.filter(({ environmentId }) => environmentId === COMPANY_COMMANDER_ENVIRONMENT),
-    ...source.remote.filter(({ environmentId }) => environmentId !== COMPANY_COMMANDER_ENVIRONMENT),
-  ];
+  const remote = source.remote.filter(
+    ({ environmentId }) => environmentId === COMPANY_COMMANDER_ENVIRONMENT,
+  );
   return COMMANDER_MODELS.flatMap(({ driver, models, options }, tier) =>
     (driver === "claudeAgent" ? remote : [source]).flatMap(({ environmentId, providers }) =>
       models.flatMap((model) =>
@@ -168,7 +167,7 @@ interface CommanderSubmission<A> {
   readonly observe: (attempt: A) => Promise<CommanderFailureObservation | null>;
   readonly onFailure?: (
     candidate: CommanderCandidate,
-    outcome: { reason: RetryReason; canRetry: boolean; attempt: 1 | 2 },
+    outcome: { reason: RetryReason; canRetry: boolean; attempt: number },
   ) => void;
 }
 
@@ -215,17 +214,23 @@ export function createCommanderFailover(clock: () => number = Date.now) {
     const attempt = await launch(candidate, transcript, null);
     if (attempt === null) return null;
     const settled = (async () => {
-      const initialFailure = recordFailure(candidate, await observe(attempt));
-      if (initialFailure === null) return;
-      onFailure?.(candidate, { ...initialFailure, attempt: 1 });
-      if (!initialFailure.canRetry) return;
-      const next = select(readCandidates().filter(({ tier }) => tier > candidate.tier));
-      if (next === undefined) return;
-      const retry = await launch(next, transcript, attempt);
-      if (retry === null) return;
-      const retryFailure = recordFailure(next, await observe(retry));
-      if (retryFailure !== null)
-        onFailure?.(next, { ...retryFailure, canRetry: false, attempt: 2 });
+      let current = { candidate, attempt };
+      for (let number = 1; ; number += 1) {
+        const observed = recordFailure(current.candidate, await observe(current.attempt));
+        if (observed === null) return;
+        const next = observed.canRetry
+          ? select(readCandidates().filter(({ tier }) => tier > current.candidate.tier))
+          : undefined;
+        onFailure?.(current.candidate, {
+          ...observed,
+          canRetry: next !== undefined,
+          attempt: number,
+        });
+        if (next === undefined) return;
+        const retry = await launch(next, transcript, current.attempt);
+        if (retry === null) return;
+        current = { candidate: next, attempt: retry };
+      }
     })();
     return { candidate, settled };
   };

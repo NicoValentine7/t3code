@@ -99,14 +99,6 @@ describe("voice commander", () => {
           options: [{ id: "effort", value: "low" }],
         },
       ],
-      [
-        peer,
-        {
-          instanceId: opus.instanceId,
-          model: "claude-opus-5-5",
-          options: [{ id: "effort", value: "low" }],
-        },
-      ],
     ]);
   });
 
@@ -124,17 +116,21 @@ describe("voice commander", () => {
       candidates([exhausted, { ...sol, auth: { status: "unauthenticated" } }]).map(
         (c) => c.environmentId,
       ),
-    ).toEqual([company, peer]);
+    ).toEqual([company]);
   });
 
-  it("resends the same transcript only once and cools down both failed provider instances", async () => {
+  it("resends the same transcript through all three tiers without retrying within a tier", async () => {
     const router = createCommanderFailover(() => now);
     const readCandidates = () => candidates();
     const launch = vi.fn(async (candidate: CommanderCandidate, text: string) => ({
       candidate,
       text,
     }));
-    const observe = vi.fn(async () => ({ failure: quota, canRetry: true }));
+    const observe = vi
+      .fn()
+      .mockResolvedValueOnce({ failure: quota, canRetry: true })
+      .mockResolvedValueOnce({ failure: quota, canRetry: true })
+      .mockResolvedValueOnce(null);
     const transcript = "最初の発話をそのまま送って";
     const attempt = await router.start({ transcript, readCandidates, launch, observe });
     expect(attempt?.candidate.selection.model).toBe("gemini-4-carbon");
@@ -143,6 +139,7 @@ describe("voice commander", () => {
       [
         ["gemini-4-carbon", transcript],
         ["gpt-6.2-sol", transcript],
+        ["claude-sonnet-5-5", transcript],
       ],
     );
     expect(router.select(readCandidates())?.environmentId).toBe(company);

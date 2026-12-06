@@ -40,7 +40,6 @@ import { newMessageId, newThreadId, randomUUID } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readProjects } from "../state/entities";
 import { readEnvironment, readEnvironmentProviders } from "../state/environments";
-import { useLinkedEnvironments } from "../state/peerLinks";
 import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { readEnvironmentScope } from "../state/session";
 import { environmentThreadStateAtom } from "../state/threads";
@@ -71,6 +70,7 @@ export interface CommanderVoiceAttempt {
 }
 
 interface CommanderVoiceRequest {
+  readonly originId?: EnvironmentId;
   readonly project?: EnvironmentProject;
   readonly runtimeMode?: RuntimeMode;
   readonly workspace?: OrchestrationV2ThreadLaunchWorkspaceStrategy;
@@ -132,18 +132,16 @@ function retryWorkspace(
 }
 
 /** Start a voice thread from the home screen or supply the draft's normal send path in ChatView. */
-export function useCommanderVoiceSend(originId: EnvironmentId | null = null, enabled = true) {
+export function useCommanderVoiceSend(originId: EnvironmentId | null = null) {
   const localId = useAtomValue(localEnvironmentIdAtom);
   const environmentId = originId ?? localId;
   const router = useRouter();
-  const linked = useLinkedEnvironments(enabled ? environmentId : null);
-  const readLinked = useStableCallback(() => linked);
   const grouping = useClientSettings(selectProjectGroupingSettings);
   const { openScratchProject } = useScratchProject();
   const launch = useOrchestrationCommand(launchCommander, { reportFailure: false });
 
   const send = async (transcript: string, request: CommanderVoiceRequest = {}) => {
-    const sourceId = request.project?.environmentId ?? environmentId;
+    const sourceId = request.project?.environmentId ?? request.originId ?? environmentId;
     if (sourceId === null || transcript.trim() === "")
       return m(msg("Voice input is not ready on this screen"));
     const startPath = router.state.location.pathname;
@@ -203,22 +201,26 @@ export function useCommanderVoiceSend(originId: EnvironmentId | null = null, ena
     const readCandidates = () => {
       destinations.clear();
       const source = environment(sourceId);
-      const remote = [...new Set([COMPANY_COMMANDER_ENVIRONMENT, ...readLinked().keys()])]
-        .map((id) => environment(id))
-        .filter((entry) => entry !== null);
+      const company = environment(COMPANY_COMMANDER_ENVIRONMENT);
       return resolveCommanderCandidates(
-        { environmentId: sourceId, providers: source?.providers ?? [], remote },
+        {
+          environmentId: sourceId,
+          providers: source?.providers ?? [],
+          remote: company ? [company] : [],
+        },
         Date.now(),
       );
     };
 
+    const canLaunch = () =>
+      router.state.location.pathname === startPath && request.canLaunch?.() !== false;
     const sendAttempt = async (
       candidate: CommanderCandidate,
       text: string,
       previous: CommanderVoiceAttempt | null,
     ): Promise<CommanderVoiceAttempt | null> => {
       const id = candidate.environmentId;
-      if (previous === null && request.canLaunch?.() === false) return null;
+      if (previous === null && !canLaunch()) return null;
       if (previous === null && id === sourceId && request.localLaunch) {
         const attempt = await request.localLaunch(candidate, text);
         if (attempt !== null) project = attempt.project;
@@ -240,7 +242,7 @@ export function useCommanderVoiceSend(originId: EnvironmentId | null = null, ena
         if (approval.status === "cancelled") return null;
         if (approval.status === "blocked") throw new Error(approval.message);
       }
-      if (previous === null && request.canLaunch?.() === false) return null;
+      if (previous === null && !canLaunch()) return null;
       if (previous !== null) {
         const projection = readLiveProjection(previous.ref);
         const outcome = projection && observeCommanderRun(projection, previous.messageId);
@@ -289,8 +291,8 @@ export function useCommanderVoiceSend(originId: EnvironmentId | null = null, ena
         transcript,
         readCandidates,
         launch: async (candidate, text, previous) => {
-          const attemptNumber = previous === null ? 1 : 2;
-          attempts = attemptNumber;
+          attempts += 1;
+          const attemptNumber = attempts;
           const startedAt = performance.now();
           const attempt = await sendAttempt(candidate, text, previous);
           console.info("[voice-commander]", {

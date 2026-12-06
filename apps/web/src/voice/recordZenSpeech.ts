@@ -1,3 +1,5 @@
+import { cleanJapaneseSpeech } from "./japaneseSpeechCleanup";
+
 const SAMPLE_RATE = 16_000;
 // The desktop speech bridge accepts at most five minutes of mono PCM.
 const MAX_DURATION_MS = 295_000;
@@ -115,7 +117,7 @@ export async function startZenSpeech(): Promise<ZenSpeechRecording> {
       .catch(() => null);
     if (cancelled) throw abortError();
     if (!transcript?.ok) throw new Error("文字起こしができませんでした。");
-    return transcript.value.trim();
+    return cleanJapaneseSpeech(transcript.value.trim());
   };
 
   return {

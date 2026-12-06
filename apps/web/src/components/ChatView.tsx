@@ -3463,7 +3463,7 @@ export default function ChatView(props: ChatViewProps) {
     zenVoiceSupported && composerMounted && !zenAwaitingDecision && !queuedRunEdit.isEditing;
   // T3 Zen voice-only control. The thread and send context are pinned when recording starts;
   // the transcript rides `onSend`'s detached override so the typed draft is never read or replaced.
-  const sendCommanderVoice = useCommanderVoiceSend(environmentId, zenVoiceSupported);
+  const sendCommanderVoice = useCommanderVoiceSend(environmentId);
   const zenVoiceRefusal = useStableCallback((): string | null => {
     if (activeEnvironmentUnavailable && !isLocalDraftThread)
       return gt`Not connected, so nothing was sent`;
