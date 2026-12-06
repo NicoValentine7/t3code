@@ -43,7 +43,7 @@ import {
   type LucideIcon,
   MessagesSquareIcon,
   MonitorUpIcon,
-  Redo2Icon,
+  ClockIcon,
   PencilIcon,
   LinkIcon,
 } from "lucide-react";
@@ -366,13 +366,7 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
 
   return (
     <div className="group flex flex-col items-end gap-1" data-user-message-attribution="automation">
-      {row.message.inputIntent === "steer" ||
-      row.message.inputIntent === "promoted_queued_to_steer" ? (
-        <UserMessageIntentMarker
-          intent={row.message.inputIntent}
-          unread={row.projectedItem?.item.status === "pending"}
-        />
-      ) : null}
+      {row.projectedItem?.item.status === "pending" ? <UserMessagePendingMarker /> : null}
       <div
         className={cn(
           "min-w-0 max-w-[80%] rounded-2xl bg-message text-message-foreground",
@@ -984,14 +978,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
           <GuestMessageName name={userMessage.guestName} />
         </div>
       ) : null}
-      {(row.message.inputIntent === "steer" ||
-        row.message.inputIntent === "promoted_queued_to_steer") &&
-      !row.continuesSteer ? (
-        <UserMessageIntentMarker
-          intent={row.message.inputIntent}
-          unread={row.projectedItem?.item.status === "pending"}
-        />
-      ) : null}
+      {row.projectedItem?.item.status === "pending" ? <UserMessagePendingMarker /> : null}
       {mediaAboveText ? (
         <div className="flex max-w-[80%] justify-end">
           {/* The heading leads the media so screen readers reach it before the images. */}
@@ -1203,34 +1190,23 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
 const ACTIONS_REVEAL_CLASS_NAME =
   "items-center text-xs tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100";
 
-function UserMessageIntentMarker({
-  intent,
-  unread,
-}: {
-  readonly intent: "steer" | "promoted_queued_to_steer";
-  readonly unread: boolean;
-}) {
+/**
+ * A message sent mid-reply is an ordinary post; only show that the agent has not read it yet.
+ */
+function UserMessagePendingMarker() {
   const gt = useGT();
   return (
     <SharedTooltipTrigger
       render={
         <div
           className="me-1 flex items-center justify-end gap-1 text-xs leading-none text-muted-foreground"
-          data-user-message-intent={intent}
+          data-user-message-pending=""
         />
       }
-      label={
-        unread
-          ? gt`Waiting for the agent to read this. It reads steers between steps, after a running command finishes.`
-          : intent === "promoted_queued_to_steer"
-            ? gt`Originally queued, then promoted to steer the active turn`
-            : gt`Steered the active turn`
-      }
+      label={gt`Delivered. The agent reads it after the current step finishes.`}
     >
-      <Redo2Icon aria-hidden="true" className="size-3" />
-      {unread
-        ? gt`Steer · waiting to be read`
-        : gt({ context: "noun, a message that steers the running turn" })`Steer`}
+      <ClockIcon aria-hidden="true" className="size-3" />
+      {gt({ context: "a sent message the agent has not read yet" })`Waiting to be read`}
     </SharedTooltipTrigger>
   );
 }

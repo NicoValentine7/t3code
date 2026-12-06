@@ -269,7 +269,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     />
   );
 
-  // Keep Stop reachable while typing a follow-up: sending steers, Stop interrupts.
+  // Keep Stop reachable while typing a follow-up: sending delivers it now, Stop interrupts.
   const withStopButton = (action: ReactNode) => (
     <>
       {action}
@@ -367,9 +367,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       ? gt`Update queued message`
       : compactsBeforeSend
         ? gt`Compact and send`
-        : isRunning
-          ? gt`Steer message`
-          : gt`Submit message`;
+        : gt`Submit message`;
   const submitStatus = isEnvironmentUnavailable
     ? gt`Environment disconnected`
     : isSendHeld

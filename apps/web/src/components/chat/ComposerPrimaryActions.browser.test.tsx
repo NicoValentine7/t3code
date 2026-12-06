@@ -188,17 +188,17 @@ it("keeps a single steer action while running, whatever modifier is held", async
     act(() => {
       window.dispatchEvent(new KeyboardEvent(type, { key, bubbles: true }));
     });
-  await expect.element(screen.getByRole("button", { name: "Steer message" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Submit message" })).toBeVisible();
 
   await press("keydown", "Control");
-  await expect.element(screen.getByRole("button", { name: "Steer message" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Submit message" })).toBeVisible();
   await press("keyup", "Control");
 
   await press("keydown", "Meta");
-  await expect.element(screen.getByRole("button", { name: "Steer message" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Submit message" })).toBeVisible();
   await press("keyup", "Meta");
   await screen.rerender(<ComposerPrimaryActions {...props} canSteer={false} />);
-  await expect.element(screen.getByRole("button", { name: "Steer message" })).toBeDisabled();
+  await expect.element(screen.getByRole("button", { name: "Submit message" })).toBeDisabled();
   // Stop stays beside the send action so a running turn can still be interrupted.
   await expect.element(screen.getByRole("button", { name: "Stop generation" })).toBeVisible();
 });

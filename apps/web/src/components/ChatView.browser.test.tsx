@@ -771,7 +771,7 @@ it("/clear with a still-compressing image offers to steer during a running turn"
     .dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
 
   // Enter waits for the image and sends `/clear` with it to the agent, not as a local command.
-  await expect.element(page.getByRole("button", { name: "Steer message" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Submit message" })).toBeVisible();
   compressed.resolve();
 });
 

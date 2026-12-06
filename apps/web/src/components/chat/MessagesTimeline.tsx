@@ -1982,7 +1982,7 @@ function AttemptFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "at
           {error ? ` · ${error}` : ""}
         </span>
         <span className="text-2xs text-muted-foreground">
-          <T>Cut off by a steer</T>
+          <T>Interrupted by a new message</T>
         </span>
       </button>
       {loading ? <WorkHistorySkeleton /> : null}
