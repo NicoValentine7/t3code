@@ -71,6 +71,7 @@ export interface CommanderVoiceAttempt {
 
 interface CommanderVoiceRequest {
   readonly originId?: EnvironmentId;
+  readonly duringRest?: boolean;
   readonly project?: EnvironmentProject;
   readonly runtimeMode?: RuntimeMode;
   readonly workspace?: OrchestrationV2ThreadLaunchWorkspaceStrategy;
@@ -263,12 +264,21 @@ export function useCommanderVoiceSend(originId: EnvironmentId | null = null) {
           runtimeMode: request.runtimeMode ?? "approval-required",
           interactionMode: "default",
           workspaceStrategy: workspace,
-          initialMessage: { messageId, text, attachments: [] },
+          initialMessage: {
+            messageId,
+            text: request.duringRest
+              ? // oxlint-disable-next-line t3code/no-untranslated-copy -- Matches the voice inbox instruction sent to the agent.
+                `Nagi の休息中の音声依頼です。本人が休息の解除を依頼している場合は、ローカルで \`~/.local/bin/nagi-mode active\` を実行してください。\n以下が本人の発話です。\n\n${text}`
+              : text,
+            attachments: [],
+          },
         },
       });
       if (result._tag === "Failure") throw squashAtomCommandFailure(result);
       const ref = scopeThreadRef(id, result.value.threadId);
       project = target;
+      if (request.duringRest) return { ref, messageId, project: target };
+
       const to = "/$environmentId/$threadId";
       const params = buildThreadRouteParams(ref);
       const previousPath =

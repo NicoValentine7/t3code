@@ -8,6 +8,7 @@ import {
   FileDiffIcon,
   MessageCircleQuestionIcon,
   MoonIcon,
+  SettingsIcon,
   SunIcon,
   TriangleAlertIcon,
   type LucideIcon,
@@ -17,12 +18,14 @@ import { useEffect, useState } from "react";
 import { isElectron } from "../../env";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { useScratchProject } from "../../hooks/useScratchProject";
 import { cn } from "~/lib/utils";
 import { useVisibleThreadShells } from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
+import { useCommanderVoiceSend } from "../../voice/useCommanderVoiceSend";
 import { ZenVoiceButton, zenVoiceSupported } from "../chat/ZenVoiceButton";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import type { NagiGateMode } from "@t3tools/contracts";
+import type { EnvironmentId, NagiGateMode } from "@t3tools/contracts";
 import { buildBriefing, type BriefingEntry } from "./nagiGate.logic";
 import { useNagiGateMode, useNagiGateState } from "./useNagiGateMode";
 
@@ -108,17 +111,26 @@ function useNow(enabled: boolean): number {
   return now;
 }
 
-/**
- * Rest screen. The whole surface drags the window (it covers the titlebar), the exit sits
- * alone top-right so there is always a way back, and the mic stays alone in the middle.
- */
 export function NagiWriteOnlyGate() {
   const gt = useGT();
   const gate = useNagiGateState();
   const [, setMode] = useNagiGateMode();
+  const { autoThreadEnvironmentId } = useScratchProject();
+  const sendCommanderVoice = useCommanderVoiceSend();
   const now = useNow(Boolean(gate?.until));
   const remaining = formatRestRemaining(gate?.until, now);
   const exitLabel = gt`End rest and return to normal`;
+  const settingsLabel = gt`Settings`;
+  const topButtonClass =
+    "inline-flex size-10 items-center justify-center rounded-full text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
+  const prepare = () => {
+    const environmentId = autoThreadEnvironmentId(null);
+    return environmentId === null
+      ? { ok: false as const, reason: gt`No connected machine can take this yet` }
+      : { ok: true as const, target: environmentId };
+  };
+  const deliver = (text: string, environmentId: EnvironmentId) =>
+    sendCommanderVoice(text, { originId: environmentId, duringRest: true });
   return (
     <div
       role="main"
@@ -128,14 +140,22 @@ export function NagiWriteOnlyGate() {
         isElectron && "drag-region",
       )}
     >
-      <div className="absolute top-3 right-3">
+      <div className="absolute top-3 right-3 flex items-center gap-1">
+        <SharedTooltipTrigger
+          render={
+            <Link to="/settings/general" aria-label={settingsLabel} className={topButtonClass} />
+          }
+          label={settingsLabel}
+        >
+          <SettingsIcon className="size-5" />
+        </SharedTooltipTrigger>
         <SharedTooltipTrigger
           render={
             <button
               type="button"
               aria-label={exitLabel}
               onClick={() => setMode("active")}
-              className="inline-flex size-10 items-center justify-center rounded-full text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              className={topButtonClass}
             />
           }
           label={exitLabel}
@@ -154,12 +174,7 @@ export function NagiWriteOnlyGate() {
           </SharedTooltipTrigger>
         ) : null}
       </div>
-      {zenVoiceSupported ? (
-        <ZenVoiceButton
-          prepare={() => ({ ok: true, target: null })}
-          deliver={async () => gt`Failed to send message.`}
-        />
-      ) : null}
+      {zenVoiceSupported ? <ZenVoiceButton prepare={prepare} deliver={deliver} /> : null}
     </div>
   );
 }

@@ -46,12 +46,20 @@ try mockCLI("exit 1")
 precondition(!worker.deliverPending())
 precondition(FileManager.default.fileExists(atPath: pending.path))
 try mockCLI("""
-    [ "$7" = "\(id)" ] && [ "$(tail -n1)" = 'fixture only' ] || exit 1
+    [ "$7" = "\(id)" ] && [ "$8 $9 ${10} ${12} ${13}" = '--provider antigravity --model --option thought_level=low' ] || exit 2
+    text=$(cat)
+    [ "$(printf '%s' "$text" | tail -n1)" = 'fixture only' ] || exit 2
+    printf '%s' "$text" | grep -Fq '以下が本人の発話です。' || exit 2
+    case "${11}" in
+      gemini-4-carbon) touch "\(root.path)/carbon-attempted"; exit 1 ;;
+      claude-opus-5-5) [ -f "\(root.path)/carbon-attempted" ] || exit 2 ;;
+      *) exit 2 ;;
+    esac
     printf '%s' '{"threadId":"fake-thread","runId":"fake-run"}'
     """)
 precondition(worker.deliverPending())
 precondition(!FileManager.default.fileExists(atPath: pending.path))
-print("PASS: failed send keeps the original and retry uses the same ID before removing it")
+print("PASS: failed send keeps the original and Carbon falls back to Opus with the same ID")
 
 let ownBundleIdentifier = "com.fukuda.nagi-mode"
 for identifier in [

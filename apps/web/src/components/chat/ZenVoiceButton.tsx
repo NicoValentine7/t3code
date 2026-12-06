@@ -11,7 +11,6 @@ import { useEffect, useRef, useState } from "react";
 
 import { isElectron } from "../../env";
 import { cn, isMacPlatform } from "~/lib/utils";
-import { getNagiGateState } from "../../voice/nagiGate";
 import { startZenSpeech } from "../../voice/recordZenSpeech";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -60,9 +59,7 @@ export function ZenVoiceButton<T>({
   const gt = useGT();
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const sessionRef = useRef<ZenSpeechSession | null>(null);
-  const targetRef = useRef<
-    { readonly kind: "rest" } | { readonly kind: "thread"; readonly value: T } | null
-  >(null);
+  const targetRef = useRef<{ readonly value: T } | null>(null);
   const mountedRef = useRef(false);
   const receivedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -85,18 +82,12 @@ export function ZenVoiceButton<T>({
     if (receivedTimerRef.current) clearTimeout(receivedTimerRef.current);
     receivedTimerRef.current = null;
     setPhase({ kind: "starting" });
-    const gate = await getNagiGateState().catch(() => null);
-    if (!mountedRef.current) return;
-    if (gate?.mode === "write_only") {
-      targetRef.current = { kind: "rest" };
-    } else {
-      const prepared = prepare();
-      if (!prepared.ok) {
-        notice(prepared.reason, true);
-        return;
-      }
-      targetRef.current = { kind: "thread", value: prepared.target };
+    const prepared = prepare();
+    if (!prepared.ok) {
+      notice(prepared.reason, true);
+      return;
     }
+    targetRef.current = { value: prepared.target };
     let session: ZenSpeechSession;
     try {
       session = await startZenSpeech();
@@ -137,13 +128,7 @@ export function ZenVoiceButton<T>({
     }
     let refused: string | null;
     try {
-      const queued = await window.desktopBridge?.nagiGate?.queueVoiceDuringRest({
-        text,
-        recordedDuringRest: target.kind === "rest",
-      });
-      if (queued) refused = null;
-      else if (target.kind === "thread") refused = await deliver(text, target.value);
-      else refused = gt`Failed to send message.`;
+      refused = await deliver(text, target.value);
     } catch (error) {
       refused = describe(error);
     }

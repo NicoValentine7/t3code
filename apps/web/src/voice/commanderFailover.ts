@@ -27,12 +27,9 @@ const COMMANDER_MODELS = [
     options: [{ id: "thought_level", value: "low" }],
   },
   {
-    driver: "codex",
-    models: ["gpt-6.2-sol"],
-    options: [
-      { id: "serviceTier", value: "priority" },
-      { id: "reasoningEffort", value: "medium" },
-    ],
+    driver: "antigravity",
+    models: ["claude-opus-5-5", "claude-sonnet-5-5"],
+    options: [{ id: "thought_level", value: "low" }],
   },
   {
     driver: "claudeAgent",

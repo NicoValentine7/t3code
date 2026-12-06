@@ -1,4 +1,4 @@
-import { Outlet, createFileRoute, redirect } from "@tanstack/react-router";
+import { Outlet, createFileRoute, redirect, useMatches } from "@tanstack/react-router";
 
 import { ThreadRouteView } from "../components/ThreadRouteView";
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
@@ -13,10 +13,19 @@ import { useNagiGateMode } from "../components/zenHome/useNagiGateMode";
 function ChatRouteLayout() {
   // Render both routes here so draft promotion keeps the same ChatView mounted.
   const { shownTarget, modalOpen } = useShownThreadRouteTarget();
+  const settingsOpen = useMatches({
+    select: (matches) => matches.some(({ routeId }) => routeId === "/_chat/settings"),
+  });
   const [gateMode, , gateLoading] = useNagiGateMode();
   if (gateLoading) return null;
-  // Rest time shuts off every readable surface; only the write-only mic stays.
-  if (gateMode === "write_only") return <NagiWriteOnlyGate />;
+  if (gateMode === "write_only") {
+    return (
+      <>
+        <NagiWriteOnlyGate />
+        {settingsOpen ? <Outlet /> : null}
+      </>
+    );
+  }
   return (
     <>
       {shownTarget?.kind === "server" && !modalOpen ? (

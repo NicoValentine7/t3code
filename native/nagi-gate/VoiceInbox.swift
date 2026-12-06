@@ -52,20 +52,26 @@ struct VoiceInbox: Sendable {
     private func deliver(_ input: URL, id: UUID) throws {
         let base = directory.deletingLastPathComponent()
         let project = base.appendingPathComponent("scratch", isDirectory: true)
-        let start = ["thread", "start", "--base-dir", base.path, "--json", "--client-request-id",
-                     id.uuidString, project.path, "-"]
         let instruction = """
         Nagi の休息中の音声依頼です。本人が休息の解除を依頼している場合は、ローカルで `~/.local/bin/nagi-mode active` を実行してください。
         以下が本人の発話です。
 
         """
         let input = Data(instruction.utf8) + Data("\n".utf8) + (try Data(contentsOf: input))
-        var result = try run(start, input: input)
+        func start(_ model: String) throws -> Output {
+            try run(["thread", "start", "--base-dir", base.path, "--json", "--client-request-id",
+                     id.uuidString, "--provider", "antigravity", "--model", model,
+                     "--option", "thought_level=low", project.path, "-"], input: input)
+        }
+        var result = try start("gemini-4-carbon")
         if result.status != 0, result.diagnostic.contains("No T3 Code project matches") {
             try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
             _ = try run(["project", "add", "--base-dir", base.path, "--title", "No project", project.path])
-            result = try run(start, input: input)
+            result = try start("gemini-4-carbon")
+        }
+        if result.status != 0 {
+            result = try start("claude-opus-5-5")
         }
         guard result.status == 0, let receipt = try? JSONDecoder().decode(Receipt.self, from: result.data),
               !receipt.threadId.isEmpty, !receipt.runId.isEmpty else {
