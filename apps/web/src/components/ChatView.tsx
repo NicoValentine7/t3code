@@ -369,6 +369,7 @@ import { ZenStatusBand } from "./chat/ZenStatusBand";
 import { WindowModeToggle } from "./chat/WindowModeToggle";
 import { isZenComposerRevealShortcut, useZenSlimStore, zenComposerVisible } from "../zenSlimStore";
 import { ZenVoiceButton, zenVoiceSupported } from "./chat/ZenVoiceButton";
+import { claimHomeVoiceSend } from "./zenHome/homeVoiceHandoff";
 import { useThreadLinkedPullRequest } from "./pullRequest/useThreadLinkedPullRequest";
 import { useProactivePanels } from "../hooks/useProactivePanels";
 import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
@@ -3498,6 +3499,17 @@ export default function ChatView(props: ChatViewProps) {
       return null;
     },
   );
+  const sendHomeVoice = useEffectEvent(async (text: string): Promise<boolean> => {
+    const prepared = zenVoicePrepare();
+    if (!prepared.ok) return false;
+    await zenVoiceDeliver(text, prepared.target);
+    return true;
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Home hands a spoken transcript to the draft it opened; the composer mounts after this view, so sending waits for it.
+  useEffect(() => {
+    if (draftId === null) return;
+    return claimHomeVoiceSend(draftId, (text) => sendHomeVoice(text));
+  }, [draftId]);
   const queuedRunsControl =
     isServerThread && activeThread ? (
       <>
