@@ -61,10 +61,10 @@ describe("RPC authorization scopes", () => {
     );
   });
 
-  it("keeps triage, which seeds an agent that reads logs and the database, behind operate scope", () => {
-    expect(requiredScopeForRpcMethod(WS_METHODS.serverPrepareTriage)).toBe(
-      AuthOrchestrationOperateScope,
-    );
+  it("requires operate scope for RPCs that run an auxiliary model", () => {
+    for (const method of [WS_METHODS.serverPrepareTriage, WS_METHODS.serverTranslateReasoning]) {
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
+    }
   });
 
   it("separates passive terminal observation from operations that can change a shell", () => {

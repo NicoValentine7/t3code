@@ -118,7 +118,16 @@ export interface TranscriptionPostProcessingResult {
   transcription: string;
 }
 
+export interface ReasoningTranslationInput {
+  readonly cwd: string;
+  readonly text: string;
+  readonly modelSelection: ModelSelection;
+}
+
 export interface ProviderTextGeneration {
+  readonly translateReasoning: (
+    input: ReasoningTranslationInput,
+  ) => Effect.Effect<{ readonly translation: string }, TextGenerationError>;
   readonly generateTranscriptionPostProcessing: (
     input: TranscriptionPostProcessingInput,
   ) => Effect.Effect<TranscriptionPostProcessingResult, TextGenerationError>;

@@ -57,3 +57,17 @@ const MARKDOWN_CODE_OR_URL =
 export function markdownProseDirection(markdown: string): TextDirection | undefined {
   return textDirection(markdown.replace(MARKDOWN_CODE_OR_URL, " "));
 }
+
+const CJK_LETTER = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u;
+const MAX_REASONING_TRANSLATION_LENGTH = 16_384;
+
+export function reasoningNeedsJapaneseTranslation(text: string): boolean {
+  if (text.length > MAX_REASONING_TRANSLATION_LENGTH) return false;
+  const prose = text.replace(MARKDOWN_CODE_OR_URL, " ");
+  const hasCjk = CJK_LETTER.test(prose);
+  return prose.split(/[\n。！？]+/).some((line) => {
+    if (CJK_LETTER.test(line)) return false;
+    const words = line.match(/[a-z]{2,}/gi);
+    return (words?.length ?? 0) >= (hasCjk ? 3 : 1);
+  });
+}

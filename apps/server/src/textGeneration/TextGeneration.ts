@@ -47,7 +47,8 @@ type TextGenerationOp =
   | "generateBranchName"
   | "generateThreadTitle"
   | "generateReviewGuide"
-  | "generateTranscriptionPostProcessing";
+  | "generateTranscriptionPostProcessing"
+  | "translateReasoning";
 
 const resolveInstance = (
   registry: ProviderInstanceRegistry.ProviderInstanceRegistry["Service"],
@@ -115,7 +116,15 @@ export const make = Effect.gen(function* () {
             ?.supportsTextGeneration === false ||
           (selected.status === "error" &&
             (!selected.installed || selected.auth.status === "unauthenticated"))));
-    if (unusable || exhaustedUsageWindow(selected, now, selection.model)) {
+    const exhausted = exhaustedUsageWindow(selected, now, selection.model);
+    if (operation === "translateReasoning" && (!selected || unusable || exhausted)) {
+      // Reasoning can contain private context. Use only the configured utility model.
+      return yield* new TextGenerationError({
+        operation,
+        detail: "The configured text generation model is unavailable.",
+      });
+    }
+    if (unusable || exhausted) {
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.mapError(
           (cause) =>
@@ -174,6 +183,11 @@ export const make = Effect.gen(function* () {
     );
   });
   return TextGeneration.of({
+    translateReasoning: Effect.fn("TextGeneration.translateReasoning")(function (input) {
+      return generate("translateReasoning", input.modelSelection, null, (service, selection) =>
+        service.translateReasoning({ ...input, modelSelection: selection }),
+      );
+    }),
     generateCommitMessage: Effect.fn("TextGeneration.generateCommitMessage")(function (input) {
       return generate(
         "generateCommitMessage",

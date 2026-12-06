@@ -164,6 +164,7 @@ import {
   WorktreeSetupSubscribeInput,
 } from "./worktreeSetup.ts";
 import {
+  TextGenerationError,
   GitActionProgressEvent,
   VcsSwitchRefInput,
   VcsSwitchRefResult,
@@ -680,6 +681,7 @@ export const WS_METHODS = {
   serverGetResourceTelemetryHistory: "server.getResourceTelemetryHistory",
   serverRetryResourceTelemetry: "server.retryResourceTelemetry",
   serverCheckOtlpEndpoint: "server.checkOtlpEndpoint",
+  serverTranslateReasoning: "server.translateReasoning",
   serverListTextGeneratorModels: "server.listTextGeneratorModels",
   serverPrepareTriage: "server.prepareTriage",
   serverSignalProcess: "server.signalProcess",
@@ -1291,6 +1293,16 @@ const WsServerCheckOtlpEndpointRpc = Rpc.make(WS_METHODS.serverCheckOtlpEndpoint
   payload: OtlpEndpointCheckInput,
   success: OtlpEndpointCheckResult,
   error: EnvironmentAuthorizationError,
+});
+
+const WsServerTranslateReasoningRpc = Rpc.make(WS_METHODS.serverTranslateReasoning, {
+  payload: Schema.Struct({
+    threadId: ThreadId,
+    itemId: TurnItemId,
+    revision: Schema.String.check(Schema.isMaxLength(32)),
+  }),
+  success: Schema.Struct({ translation: Schema.NullOr(Schema.String) }),
+  error: Schema.Union([TextGenerationError, EnvironmentAuthorizationError]),
 });
 
 const WsServerListTextGeneratorModelsRpc = Rpc.make(WS_METHODS.serverListTextGeneratorModels, {
@@ -2773,6 +2785,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerRetryResourceTelemetryRpc,
   WsServerCheckOtlpEndpointRpc,
   WsServerListTextGeneratorModelsRpc,
+  WsServerTranslateReasoningRpc,
   WsServerPrepareTriageRpc,
   WsServerGetRoutingAuditRpc,
   WsServerGetUsageSummaryRpc,

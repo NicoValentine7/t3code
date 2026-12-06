@@ -27,6 +27,7 @@ import {
   generatedThreadTitle,
   investigationUnsupported,
   TranscriptionPostProcessingOutput,
+  buildReasoningTranslationPrompt,
 } from "@t3tools/provider-core/server/textGenerationOperations";
 import {
   buildBranchNamePrompt,
@@ -394,7 +395,17 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     });
   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = () =>
     Effect.fail(investigationUnsupported("generateReviewGuide", "Muse Code"));
+  const translateReasoning: ProviderTextGeneration["translateReasoning"] = Effect.fn(
+    "MuseTextGeneration.translateReasoning",
+  )(function (input) {
+    return runMuseJson({
+      operation: "translateReasoning",
+      ...buildReasoningTranslationPrompt(input.text),
+      modelSelection: input.modelSelection,
+    });
+  });
   return {
+    translateReasoning,
     generateCommitMessage,
     generatePrContent,
     generateBranchName,
