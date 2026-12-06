@@ -45,6 +45,7 @@ function provider(driver: string, model: string): ServerProvider {
 
 const carbon = provider("antigravity", "gemini-4-carbon");
 const sol = provider("codex", "gpt-6.2-sol");
+const antigravityOpus = provider("antigravity", "claude-opus-5-5");
 const sonnet = provider("claudeAgent", "claude-sonnet-5-5");
 const opus = provider("claudeAgent", "claude-opus-5-5");
 const now = 1_800_000_000_000;
@@ -55,7 +56,7 @@ const quota = {
   retryable: true,
 } as const;
 
-function candidates(providers: readonly ServerProvider[] = [sol, carbon]) {
+function candidates(providers: readonly ServerProvider[] = [antigravityOpus, carbon]) {
   return resolveCommanderCandidates(
     {
       environmentId: local,
@@ -83,12 +84,9 @@ describe("voice commander", () => {
       [
         local,
         {
-          instanceId: sol.instanceId,
-          model: "gpt-6.2-sol",
-          options: [
-            { id: "serviceTier", value: "priority" },
-            { id: "reasoningEffort", value: "medium" },
-          ],
+          instanceId: antigravityOpus.instanceId,
+          model: "claude-opus-5-5",
+          options: [{ id: "thought_level", value: "low" }],
         },
       ],
       [
@@ -99,6 +97,12 @@ describe("voice commander", () => {
           options: [{ id: "effort", value: "low" }],
         },
       ],
+    ]);
+  });
+
+  it("never puts GPT in front of the owner, even when Codex is the only local provider", () => {
+    expect(candidates([sol]).map(({ selection }) => selection.model)).toEqual([
+      "claude-sonnet-5-5",
     ]);
   });
 
@@ -113,7 +117,7 @@ describe("voice commander", () => {
       },
     };
     expect(
-      candidates([exhausted, { ...sol, auth: { status: "unauthenticated" } }]).map(
+      candidates([exhausted, { ...antigravityOpus, auth: { status: "unauthenticated" } }]).map(
         (c) => c.environmentId,
       ),
     ).toEqual([company]);
@@ -138,7 +142,7 @@ describe("voice commander", () => {
     expect(launch.mock.calls.map(([candidate, text]) => [candidate.selection.model, text])).toEqual(
       [
         ["gemini-4-carbon", transcript],
-        ["gpt-6.2-sol", transcript],
+        ["claude-opus-5-5", transcript],
         ["claude-sonnet-5-5", transcript],
       ],
     );
@@ -162,13 +166,13 @@ describe("voice commander", () => {
     const attempt = await router.start({ transcript: "hello", readCandidates, launch, observe });
     await attempt?.settled;
     expect(launch).toHaveBeenCalledTimes(1);
-    expect(router.select(readCandidates())?.selection.model).toBe("gpt-6.2-sol");
+    expect(router.select(readCandidates())?.selection.model).toBe("claude-opus-5-5");
   });
 
-  it("skips to Claude when Carbon is unavailable and the first Sol turn hits its quota", async () => {
+  it("skips to the company Claude when Carbon is unavailable and Antigravity Opus hits its quota", async () => {
     let time = now;
     const router = createCommanderFailover(() => time);
-    const readCandidates = () => candidates([sol]);
+    const readCandidates = () => candidates([antigravityOpus]);
     const launch = vi.fn(async (candidate: CommanderCandidate) => ({ candidate }));
     const observe = vi
       .fn()
@@ -185,7 +189,7 @@ describe("voice commander", () => {
     ]);
     expect(router.select(readCandidates())?.environmentId).toBe(company);
     time = now + 60_000;
-    expect(router.select(readCandidates())?.selection.model).toBe("gpt-6.2-sol");
+    expect(router.select(readCandidates())?.selection.model).toBe("claude-opus-5-5");
   });
 
   it("recognizes authentication and rate limit failures without mistaking a permission denial for login", () => {

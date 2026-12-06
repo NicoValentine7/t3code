@@ -17,9 +17,11 @@ import { useEffect, useState } from "react";
 import { isElectron } from "../../env";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { useScratchProject } from "../../hooks/useScratchProject";
 import { cn } from "~/lib/utils";
 import { useVisibleThreadShells } from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
+import { useCommanderVoiceSend } from "../../voice/useCommanderVoiceSend";
 import { ZenVoiceButton, zenVoiceSupported } from "../chat/ZenVoiceButton";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { NagiGateMode } from "@t3tools/contracts";
@@ -108,17 +110,33 @@ function useNow(enabled: boolean): number {
   return now;
 }
 
+/** Kept in step with the native gate's inbox delivery, which is the fallback for this path. */
+const REST_VOICE_INSTRUCTION =
+  "Nagi の休息中の音声依頼です。本人が休息の解除を依頼している場合は、ローカルで `~/.local/bin/nagi-mode active` を実行してください。\n以下が本人の発話です。";
+
 /**
  * Rest screen. The whole surface drags the window (it covers the titlebar), the exit sits
  * alone top-right so there is always a way back, and the mic stays alone in the middle.
  */
 export function NagiWriteOnlyGate() {
   const gt = useGT();
+  const { autoThreadEnvironmentId } = useScratchProject();
+  const sendCommanderVoice = useCommanderVoiceSend();
   const gate = useNagiGateState();
   const [, setMode] = useNagiGateMode();
   const now = useNow(Boolean(gate?.until));
   const remaining = formatRestRemaining(gate?.until, now);
   const exitLabel = gt`End rest and return to normal`;
+  // Same reception router as the home screen, so rest and normal use never diverge.
+  const deliverDuringRest = async (text: string) => {
+    const originId = autoThreadEnvironmentId(null);
+    if (originId === null) return gt`No connected machine can take this yet`;
+    return sendCommanderVoice(`${REST_VOICE_INSTRUCTION}\n\n${text}`, {
+      originId,
+      runtimeMode: "full-access",
+      silent: true,
+    });
+  };
   return (
     <div
       role="main"
@@ -158,6 +176,7 @@ export function NagiWriteOnlyGate() {
         <ZenVoiceButton
           prepare={() => ({ ok: true, target: null })}
           deliver={async () => gt`Failed to send message.`}
+          deliverDuringRest={deliverDuringRest}
         />
       ) : null}
     </div>

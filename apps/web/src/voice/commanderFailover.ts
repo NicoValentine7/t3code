@@ -26,13 +26,11 @@ const COMMANDER_MODELS = [
     models: ["gemini-4-carbon"],
     options: [{ id: "thought_level", value: "low" }],
   },
+  // The owner talks to this model directly, so GPT / Codex stays out of the reception tiers.
   {
-    driver: "codex",
-    models: ["gpt-6.2-sol"],
-    options: [
-      { id: "serviceTier", value: "priority" },
-      { id: "reasoningEffort", value: "medium" },
-    ],
+    driver: "antigravity",
+    models: ["claude-opus-5-5", "claude-sonnet-5-5"],
+    options: [{ id: "thought_level", value: "low" }],
   },
   {
     driver: "claudeAgent",

@@ -51,10 +51,16 @@ type Phase =
 export function ZenVoiceButton<T>({
   prepare,
   deliver,
+  deliverDuringRest,
   className,
 }: {
   prepare: ZenVoicePrepare<T>;
   deliver: ZenVoiceDeliver<T>;
+  /**
+   * Rest mode sends through the same model router as normal use. The local inbox only takes
+   * the transcript when this refuses or fails, so a spoken request is never dropped.
+   */
+  deliverDuringRest?: (text: string) => Promise<string | null>;
   className?: string;
 }) {
   const gt = useGT();
@@ -137,10 +143,16 @@ export function ZenVoiceButton<T>({
     }
     let refused: string | null;
     try {
-      const queued = await window.desktopBridge?.nagiGate?.queueVoiceDuringRest({
-        text,
-        recordedDuringRest: target.kind === "rest",
-      });
+      const routed =
+        target.kind === "rest" && deliverDuringRest !== undefined
+          ? await deliverDuringRest(text).catch(() => false as const)
+          : false;
+      const queued =
+        routed === null ||
+        (await window.desktopBridge?.nagiGate?.queueVoiceDuringRest({
+          text,
+          recordedDuringRest: target.kind === "rest",
+        }));
       if (queued) refused = null;
       else if (target.kind === "thread") refused = await deliver(text, target.value);
       else refused = gt`Failed to send message.`;
