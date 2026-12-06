@@ -40,10 +40,11 @@ import {
   type PendingApproval,
   deriveTimelineEntriesFromVisibleTurnItems,
 } from "../../session-logic";
-import { ViewedImagesTimelineRow } from "./TimelineWorkEntryRow";
+import { ReasoningTraceContent, ViewedImagesTimelineRow } from "./TimelineWorkEntryRow";
+import * as reasoningTranslation from "./reasoningTranslation";
 import { thoughtPreviewMarkdown } from "./TimelineWorkEntryRow.logic";
 import { wordsHast } from "~/markdown/wordsHast";
-import { TimelineRowCtx } from "./timelineRowContext";
+import { TimelineRowActivityCtx, TimelineRowCtx } from "./timelineRowContext";
 import { collectThreadFindRanges } from "./threadFindHighlights";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { rememberTimelinePosition } from "./timelineScrollAnchoring";
@@ -1585,6 +1586,46 @@ describe("MessagesTimeline thread find", () => {
       expect(top).toBeLessThan(bounds.bottom);
     });
   });
+});
+
+vi.mock(import("./reasoningTranslation"), { spy: true });
+
+it("shows Japanese reasoning by default and toggles the original without another translation", async () => {
+  setup();
+  const original = "Check the settings before changing the code.";
+  const translated = "コードを変更する前に設定を確認する。";
+  const refresh = vi.fn();
+  using _translation = vi.spyOn(reasoningTranslation, "useReasoningTranslation").mockReturnValue({
+    data: { translation: translated },
+    dataUpdatedAt: 0,
+    isPending: false,
+    isSuccess: true,
+    failure: null,
+    error: null,
+    refresh,
+  });
+  const reasoning = {
+    id: "reasoning",
+    createdAt: CREATED_AT,
+    itemType: "reasoning",
+    toolLifecycleStatus: "completed",
+    detail: original,
+    label: "Thought",
+    tone: "info",
+  } as const;
+  await using screen = await renderElement(
+    <TimelineRowCtx value={{ threadRef: null, skills: [] } as never}>
+      <TimelineRowActivityCtx value={{ isWorking: false } as never}>
+        <ReasoningTraceContent entries={[reasoning]} />
+      </TimelineRowActivityCtx>
+    </TimelineRowCtx>,
+  );
+  await expect.element(page.getByText(translated, { exact: true })).toBeVisible();
+  await click(screen.button("Show original reasoning"));
+  await expect.element(page.getByText(original, { exact: true })).toBeVisible();
+  await click(screen.button("Show Japanese translation"));
+  await expect.element(page.getByText(translated, { exact: true })).toBeVisible();
+  expect(refresh).not.toHaveBeenCalled();
 });
 
 describe("compact reasoning math", () => {

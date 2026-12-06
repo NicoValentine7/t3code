@@ -16,7 +16,6 @@ import { T, useGT, useMessages } from "gt-react";
 import { memo, use, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { workEntryDisplayIndicatesToolFailure } from "../../session-logic";
-import ChatMarkdown from "../ChatMarkdown";
 
 import { assetMediaActionsSource } from "./ChatMarkdownMedia";
 import { Minimize2Icon, XIcon } from "lucide-react";
@@ -55,14 +54,10 @@ import {
   threadReadLabel,
   ThreadReadLabel,
   ReasoningTraceContent,
+  ReasoningTracePreview,
   SimpleWorkEntryRow,
 } from "./TimelineWorkEntryRow";
-import {
-  sliceThoughtPreviewSource,
-  thoughtPreviewMarkdown,
-  toolGroupSummaryIconName,
-  workEntryIconName,
-} from "./TimelineWorkEntryRow.logic";
+import { toolGroupSummaryIconName, workEntryIconName } from "./TimelineWorkEntryRow.logic";
 import { formatWorkingTimerNow } from "./TimelineWorkGroupRows.logic";
 import { useMcpServerIcon } from "./McpServerIconsContext";
 
@@ -641,17 +636,7 @@ export function LiveWorkEntryTimelineRow({
       <LiveActivityRow
         label={
           row.entry.itemType === "reasoning" ? (
-            <ChatMarkdown
-              inline
-              text={sliceThoughtPreviewSource(row.entry.detail ?? label)}
-              cwd={ctx.markdownCwd}
-              parseRawHtml={false}
-              extensions={
-                row.active
-                  ? thoughtPreviewMarkdown(gt`Thinking`)
-                  : thoughtPreviewMarkdown(gt`Thought`)
-              }
-            />
+            <ReasoningTracePreview entry={row.entry} fallback={label} active={row.active} />
           ) : threadLabel ? (
             <ThreadReadLabel label={threadLabel} linked={false} />
           ) : (

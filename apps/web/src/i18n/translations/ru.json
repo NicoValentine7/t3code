@@ -11527,6 +11527,9 @@
       }
     ]
   ],
+  "952a35cfca7d05ad": "Retry translation",
+  "6f2308b8ace389c3": "Show Japanese translation",
+  "74e27c13ae06d2f2": "Show original reasoning",
   "6c7a46304d5a10a9": ["Достигнут лимит использования. Повторите после ", ["resetTime"], "."],
   "1879b8ed43369156": "Достигнут лимит использования.",
   "f6d3932712b66fe8": [["label"], ", ошибка вызова инструмента"],

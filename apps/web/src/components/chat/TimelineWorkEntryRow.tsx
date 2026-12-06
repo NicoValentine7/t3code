@@ -47,10 +47,13 @@ import {
   ChevronRightIcon,
   CircleAlertIcon,
   ExternalLinkIcon,
+  LanguagesIcon,
   XIcon,
   RotateCcwIcon,
 } from "lucide-react";
 import { Button, InlineButton } from "../ui/button";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { useReasoningTranslation } from "./reasoningTranslation";
 import { useAssetUrls } from "../../assets/assetUrls";
 import { observeResize } from "../../lib/observeResize";
 import { useThreadShell } from "../../state/entities";
@@ -267,30 +270,101 @@ const toolCallExpandedBodyClassName =
 
 const stopRowToggle = (e: { stopPropagation: () => void }) => e.stopPropagation();
 
+export function ReasoningTracePreview({
+  entry,
+  fallback,
+  active,
+}: {
+  entry: TimelineWorkEntry;
+  fallback: string;
+  active: boolean;
+}) {
+  const { markdownCwd } = use(TimelineRowCtx);
+  const gt = useGT();
+  const translation = useReasoningTranslation(entry, !active).data?.translation;
+  return (
+    <ChatMarkdown
+      inline
+      text={sliceThoughtPreviewSource(translation ?? entry.detail ?? fallback)}
+      cwd={markdownCwd}
+      parseRawHtml={false}
+      extensions={thoughtPreviewMarkdown(active ? gt`Thinking` : gt`Thought`)}
+    />
+  );
+}
+
 export function ReasoningTraceContent({ entries }: { entries: ReadonlyArray<TimelineWorkEntry> }) {
-  const ctx = use(TimelineRowCtx);
   const { isWorking, latestRunId } = use(TimelineRowActivityCtx);
   const isStreaming = (entry: TimelineWorkEntry) =>
     isWorking && entry.runId === latestRunId && entry.toolLifecycleStatus === "inProgress";
   return (
     <WorkLogDetails followLive={entries.some(isStreaming)}>
       {entries.map((entry) => (
-        <ChatMarkdown
-          key={entry.id}
-          className="text-foreground"
-          text={entry.detail ?? ""}
-          cwd={ctx.markdownCwd}
-          threadRef={ctx.threadRef ?? undefined}
-          skills={ctx.skills}
-          isStreaming={isStreaming(entry)}
-          streamingId={entry.id}
-          headingLevelOffset={MESSAGE_HEADING_LEVEL}
-          onUseArtifactTemplate={ctx.onUseArtifactTemplate}
-          onImageExpand={ctx.onImageExpand}
-          lineBreaks
-        />
+        <ReasoningTraceEntry key={entry.id} entry={entry} isStreaming={isStreaming(entry)} />
       ))}
     </WorkLogDetails>
+  );
+}
+
+function ReasoningTraceEntry({
+  entry,
+  isStreaming,
+}: {
+  entry: TimelineWorkEntry;
+  isStreaming: boolean;
+}) {
+  const ctx = use(TimelineRowCtx);
+  const gt = useGT();
+  const [showOriginal, setShowOriginal] = useState(false);
+  const query = useReasoningTranslation(entry, !isStreaming);
+  const translation = query.data?.translation ?? null;
+  const showingTranslation = translation !== null && !showOriginal;
+  const actionLabel =
+    translation === null
+      ? query.error
+        ? gt`Retry translation`
+        : null
+      : showOriginal
+        ? gt`Show Japanese translation`
+        : gt`Show original reasoning`;
+  return (
+    <div className="relative min-w-0">
+      {actionLabel ? (
+        <div className="absolute end-0 top-0">
+          <SharedTooltipTrigger
+            label={actionLabel}
+            render={
+              <Button
+                type="button"
+                size="icon-micro"
+                variant="ghost-muted"
+                aria-label={actionLabel}
+                onClick={() => {
+                  if (translation === null) query.refresh();
+                  else setShowOriginal(!showOriginal);
+                }}
+              />
+            }
+          >
+            {translation === null ? <RotateCcwIcon aria-hidden /> : <LanguagesIcon aria-hidden />}
+          </SharedTooltipTrigger>
+        </div>
+      ) : null}
+      <ChatMarkdown
+        className={cn("text-foreground", actionLabel !== null && "pe-6")}
+        text={showingTranslation ? translation : (entry.detail ?? "")}
+        cwd={ctx.markdownCwd}
+        threadRef={ctx.threadRef ?? undefined}
+        skills={ctx.skills}
+        isStreaming={isStreaming}
+        streamingId={entry.id}
+        headingLevelOffset={MESSAGE_HEADING_LEVEL}
+        onUseArtifactTemplate={ctx.onUseArtifactTemplate}
+        onImageExpand={ctx.onImageExpand}
+        parseRawHtml={!showingTranslation}
+        lineBreaks
+      />
+    </div>
   );
 }
 
@@ -699,16 +773,10 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               )}
             >
               {isReasoning && !expanded ? (
-                <ChatMarkdown
-                  inline
-                  text={sliceThoughtPreviewSource(workEntry.detail ?? previewText)}
-                  cwd={ctx.markdownCwd}
-                  parseRawHtml={false}
-                  extensions={
-                    workEntry.toolLifecycleStatus === "inProgress"
-                      ? thoughtPreviewMarkdown(gt`Thinking`)
-                      : thoughtPreviewMarkdown(gt`Thought`)
-                  }
+                <ReasoningTracePreview
+                  entry={workEntry}
+                  fallback={previewText}
+                  active={workEntry.toolLifecycleStatus === "inProgress"}
                 />
               ) : threadLabel ? (
                 <ThreadReadLabel label={threadLabel} linked={ctx.threadRef !== null} />

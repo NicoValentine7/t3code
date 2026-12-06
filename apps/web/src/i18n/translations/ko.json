@@ -9989,6 +9989,9 @@
       }
     ]
   ],
+  "952a35cfca7d05ad": "Retry translation",
+  "6f2308b8ace389c3": "Show Japanese translation",
+  "74e27c13ae06d2f2": "Show original reasoning",
   "6c7a46304d5a10a9": ["사용량 한도에 도달했습니다. ", ["resetTime"], " 후에 다시 시도하세요."],
   "1879b8ed43369156": "사용량 한도에 도달했습니다.",
   "f6d3932712b66fe8": [["label"], ", 도구 호출 실패"],
