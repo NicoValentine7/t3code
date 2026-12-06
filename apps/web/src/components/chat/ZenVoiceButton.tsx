@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { isElectron } from "../../env";
 import { cn, isMacPlatform } from "~/lib/utils";
+import { getNagiGateState } from "../../voice/nagiGate";
 import { startZenSpeech } from "../../voice/recordZenSpeech";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -48,7 +49,9 @@ export function ZenVoiceButton<T>({
   const gt = useGT();
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const sessionRef = useRef<ZenSpeechSession | null>(null);
-  const targetRef = useRef<{ value: T } | null>(null);
+  const targetRef = useRef<
+    { readonly kind: "rest" } | { readonly kind: "thread"; readonly value: T } | null
+  >(null);
   const mountedRef = useRef(false);
 
   // Unmounting drops the recording or transcription in flight; nothing is delivered later.
@@ -66,13 +69,19 @@ export function ZenVoiceButton<T>({
   const notice = (text: string, error: boolean) => setPhase({ kind: "notice", text, error });
 
   const start = async () => {
-    const prepared = prepare();
-    if (!prepared.ok) {
-      notice(prepared.reason, true);
-      return;
-    }
-    targetRef.current = { value: prepared.target };
     setPhase({ kind: "starting" });
+    const gate = await getNagiGateState().catch(() => null);
+    if (!mountedRef.current) return;
+    if (gate?.mode === "write_only") {
+      targetRef.current = { kind: "rest" };
+    } else {
+      const prepared = prepare();
+      if (!prepared.ok) {
+        notice(prepared.reason, true);
+        return;
+      }
+      targetRef.current = { kind: "thread", value: prepared.target };
+    }
     let session: ZenSpeechSession;
     try {
       session = await startZenSpeech();
@@ -113,7 +122,13 @@ export function ZenVoiceButton<T>({
     }
     let refused: string | null;
     try {
-      refused = await deliver(text, target.value);
+      const queued = await window.desktopBridge?.nagiGate?.queueVoiceDuringRest({
+        text,
+        recordedDuringRest: target.kind === "rest",
+      });
+      if (queued) refused = null;
+      else if (target.kind === "thread") refused = await deliver(text, target.value);
+      else refused = gt`Could not send the recording`;
     } catch (error) {
       refused = describe(error);
     }

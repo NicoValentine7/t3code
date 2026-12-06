@@ -45,6 +45,7 @@ import {
   type ThreadNotificationObservation,
 } from "./ThreadNotificationCoordinator.logic";
 import { toastManager } from "./ui/toast";
+import { getNagiGateState, subscribeNagiGate } from "../voice/nagiGate";
 
 interface NotificationState extends ThreadNotificationObservation {
   readonly raw: OrchestrationV2ThreadShell;
@@ -133,11 +134,29 @@ export function startThreadNotifications(
     setNotificationBadge(0);
   };
 
-  const present = (
+  let resting = false;
+  let stopped = false;
+  const stopGate = subscribeNagiGate((state) => {
+    resting = state?.mode === "write_only";
+    if (resting) {
+      closeToasts(() => true);
+      if (pending.size > 0) clearPending();
+    }
+  });
+
+  const present = async (
     environmentId: EnvironmentId,
     state: NotificationState,
     kind: ThreadNotificationKind,
   ) => {
+    if (resting || stopped) return;
+    if (window.desktopBridge?.nagiGate) {
+      try {
+        if ((await getNagiGateState())?.mode === "write_only" || resting || stopped) return;
+      } catch {
+        return;
+      }
+    }
     const { thread, status } = state;
     if (
       registry
@@ -160,8 +179,9 @@ export function startThreadNotifications(
                 ? m(msg("Guest request"))
                 : m(msg("Input needed"));
     if (hasNotificationSound(mode)) {
-      void playNotificationSound(kind, () =>
-        hasNotificationSound(getClientSettings().notificationMode),
+      void playNotificationSound(
+        kind,
+        () => !resting && !stopped && hasNotificationSound(getClientSettings().notificationMode),
       );
     }
     if (
@@ -223,6 +243,7 @@ export function startThreadNotifications(
       trackNotification(environmentId, thread.id, notification);
       notification.addEventListener("click", () => {
         notification.close();
+        if (resting || stopped) return;
         window.focus();
         void window.desktopBridge?.revealWindow().catch(() => undefined);
         void router.navigate({
@@ -323,7 +344,7 @@ export function startThreadNotifications(
       unsubscribe: () => {},
       gate: createThreadNotificationGate<ThreadId>((threadId, kind) => {
         const state = entry.previous.get(threadId);
-        if (state) present(environmentId, state, kind);
+        if (state) void present(environmentId, state, kind);
       }),
     };
     let threads: ReadonlyArray<OrchestrationV2ThreadShell> | null = null;
@@ -446,6 +467,8 @@ export function startThreadNotifications(
   onSettings();
 
   return () => {
+    stopped = true;
+    stopGate();
     unsubscribeSettings();
     unsubscribeEnvironmentIds();
     for (const unsubscribe of unsubscribeHidden) unsubscribe();

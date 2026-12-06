@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key>
+    <string>com.fukuda.nagi-mode</string>
+    <key>CFBundleExecutable</key>
+    <string>nagi-mode</string>
+    <key>CFBundleName</key>
+    <string>Nagi Mode</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>会議の20分前に理解モードへ切り替えるため、予定のタイトルと時刻を読み取ります。</string>
+</dict>
+</plist>

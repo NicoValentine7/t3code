@@ -279,6 +279,10 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   readMedia: (url: string) => ipcRenderer.invoke(IpcChannels.READ_MEDIA_CHANNEL, url),
   checkSystemPermission: (pane: string) =>
     ipcRenderer.invoke(IpcChannels.CHECK_SYSTEM_PERMISSION_CHANNEL, pane),
+  nagiGate: {
+    getState: () => ipcRenderer.invoke(IpcChannels.NAGI_GATE_STATE_CHANNEL, undefined),
+    queueVoiceDuringRest: (input) => ipcRenderer.invoke(IpcChannels.NAGI_GATE_VOICE_CHANNEL, input),
+  },
   appleSpeech: {
     supportedLocales: () =>
       ipcRenderer.invoke(IpcChannels.APPLE_SPEECH_AVAILABLE_CHANNEL, undefined),

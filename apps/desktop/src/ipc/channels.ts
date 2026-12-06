@@ -1,3 +1,5 @@
+export const NAGI_GATE_STATE_CHANNEL = "desktop:nagi-gate-state";
+export const NAGI_GATE_VOICE_CHANNEL = "desktop:nagi-gate-queue-voice";
 export const PICK_FOLDER_CHANNEL = "desktop:pick-folder";
 export const TO_LOCAL_BACKEND_PATH_CHANNEL = "desktop:to-local-backend-path";
 export const SET_NOTIFICATION_BADGE_CHANNEL = "desktop:set-notification-badge";

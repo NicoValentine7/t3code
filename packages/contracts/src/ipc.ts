@@ -1133,6 +1133,29 @@ export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
   pcm: Schema.Uint8Array,
 });
 
+export const NagiGateModeSchema = Schema.Literals(["active", "write_only", "briefing"]);
+export type NagiGateMode = typeof NagiGateModeSchema.Type;
+
+export const NagiGateStateSchema = Schema.Struct({
+  version: Schema.Literal(1),
+  mode: NagiGateModeSchema,
+  source: Schema.Literals(["default", "manual", "legacy_rest", "night", "calendar"]),
+  until: Schema.optional(Schema.String),
+  calendarAccess: Schema.Literals(["disabled", "pending", "granted", "denied", "unavailable"]),
+  meeting: Schema.optional(
+    Schema.Struct({ title: Schema.String, startsAt: Schema.String, endsAt: Schema.String }),
+  ),
+  changes: Schema.Array(
+    Schema.Struct({
+      what: Schema.String,
+      why: Schema.String,
+      impact: Schema.String,
+      recordedAt: Schema.String,
+    }),
+  ),
+});
+export type NagiGateState = typeof NagiGateStateSchema.Type;
+
 export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
@@ -1288,6 +1311,13 @@ export interface DesktopBridge {
   };
   preview: DesktopPreviewBridge;
   /** On-device dictation through macOS 26 SpeechAnalyzer; absent in older desktop builds. */
+  nagiGate?: {
+    getState: () => Promise<NagiGateState | null>;
+    queueVoiceDuringRest: (input: {
+      text: string;
+      recordedDuringRest: boolean;
+    }) => Promise<boolean>;
+  };
   appleSpeech?: {
     supportedLocales: () => Promise<readonly string[]>;
     prepare: (locale: string) => Promise<DesktopAppleSpeechResult>;

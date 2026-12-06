@@ -1,0 +1,54 @@
+import Foundation
+
+let formatter = ISO8601DateFormatter()
+let start = formatter.date(from: "2026-12-06T12:00:00Z")!
+let meeting = Meeting(title: "会議のテスト", startsAt: start, endsAt: start.addingTimeInterval(1800))
+let change = ChangeSummary(what: "保存方法", why: "原文を保護", impact: "音声投函", recordedAt: start.addingTimeInterval(-86400))
+let before = start.addingTimeInterval(-20 * 60)
+var inputs = GateInputs(meetings: [meeting], changes: [change])
+precondition(inputs.state(at: before.addingTimeInterval(-1)).mode == .active)
+let briefing = inputs.state(at: before)
+precondition(briefing.mode == .briefing && briefing.meeting == meeting && briefing.changes == [change])
+precondition(inputs.state(at: start).mode == .active)
+inputs.legacyRestUntil = before.addingTimeInterval(60)
+precondition(inputs.state(at: before).mode == .writeOnly)
+precondition(inputs.state(at: before.addingTimeInterval(60)).mode == .briefing)
+inputs.manual = GateOverride(mode: .active, until: nil)
+precondition(inputs.state(at: before).mode == .active)
+inputs.manual = nil
+inputs.legacyRestUntil = nil
+inputs.night = Night(start: "23:00", end: "06:30")!
+var calendar = Calendar(identifier: .gregorian)
+calendar.timeZone = TimeZone(secondsFromGMT: 9 * 3600)!
+let midnight = formatter.date(from: "2026-12-06T15:00:00Z")!
+let overnight = inputs.state(at: midnight, calendar: calendar)
+precondition(overnight.mode == .writeOnly && overnight.source == "night")
+precondition(overnight.until == formatter.date(from: "2026-12-06T21:30:00Z"))
+precondition(inputs.state(at: overnight.until!, calendar: calendar).mode == .active)
+print("PASS: 20-minute briefing, meeting start, legacy rest, active override, and midnight rollover")
+
+let root = FileManager.default.temporaryDirectory.appendingPathComponent("nagi-gate-tests-" + UUID().uuidString)
+try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+defer { try? FileManager.default.removeItem(at: root) }
+let directory = root.appendingPathComponent("userdata")
+let inbox = directory.appendingPathComponent("nagi-gate-inbox")
+try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+let id = "643E7157-FC14-4AE8-B549-0B9A6A695AF2"
+let pending = inbox.appendingPathComponent(id + ".txt")
+try Data("fixture only".utf8).write(to: pending)
+let cli = root.appendingPathComponent("t3-mock")
+func mockCLI(_ code: String) throws {
+    try ("#!/bin/sh\n" + code).write(to: cli, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: cli.path)
+}
+let worker = VoiceInbox(directory: directory, cli: cli)
+try mockCLI("exit 1")
+worker.deliverPending()
+precondition(FileManager.default.fileExists(atPath: pending.path))
+try mockCLI("""
+    [ "$7" = "\(id)" ] && [ "$(cat)" = 'fixture only' ] || exit 1
+    printf '%s' '{"threadId":"fake-thread","runId":"fake-run"}'
+    """)
+worker.deliverPending()
+precondition(!FileManager.default.fileExists(atPath: pending.path))
+print("PASS: failed send keeps the original and retry uses the same ID before removing it")

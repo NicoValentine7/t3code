@@ -1,0 +1,43 @@
+--- a/Sources/Nagi.swift
++++ b/Sources/Nagi.swift
+@@ -873,10 +873,36 @@
+         }
+         // BGM は作業の時間だけ鳴らす。試し（設定を書かない）では鳴らさない
+         if persists {
+-            if case .working = machine.phase { NagiBGM.shared.play() } else { NagiBGM.shared.pause() }
+-            // 休憩中の音楽は休憩の時間だけ鳴らす（1.14.0）
+-            if case .resting = machine.phase { NagiBreakBGM.shared.breakStarted() } else { NagiBreakBGM.shared.breakEnded() }
+-        }
++            if Self.gateIsResting() {
++                NagiBGM.shared.pause()
++                NagiBGM.shared.stopPreview()
++                NagiBreakBGM.shared.stopNow()
++            } else {
++                if case .working = machine.phase { NagiBGM.shared.play() } else { NagiBGM.shared.pause() }
++                if case .resting = machine.phase { NagiBreakBGM.shared.breakStarted() } else { NagiBreakBGM.shared.breakEnded() }
++            }
++        }
++    }
++
++    private static func gateIsResting() -> Bool {
++        struct Gate: Decodable {
++            let mode: String
++            let until: Date?
++            let source: String?
++        }
++        let base = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".t3/userdata")
++        let decoder = JSONDecoder()
++        decoder.dateDecodingStrategy = .iso8601
++        let now = Date()
++        func read(_ name: String) -> Gate? {
++            guard let data = try? Data(contentsOf: base.appendingPathComponent(name)),
++                  let gate = try? decoder.decode(Gate.self, from: data),
++                  gate.until.map({ now < $0 }) ?? true else { return nil }
++            return gate
++        }
++        if let manual = read("nagi-gate-override.json") { return manual.mode == "write_only" }
++        let state = read("nagi-gate-state.json")
++        return state?.source != "manual" && state?.mode == "write_only"
+     }
+ 
+     private func updateWorkLabel(endsAt: Date, now: Date) {
