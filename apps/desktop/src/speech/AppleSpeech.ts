@@ -1,4 +1,4 @@
-import type { DesktopAppleSpeechResult } from "@t3tools/contracts";
+import { type DesktopAppleSpeechResult, DesktopAppleSpeechTimingSchema } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -19,7 +19,12 @@ const PREPARE_TIMEOUT = Duration.minutes(10);
 const TRANSCRIBE_TIMEOUT = Duration.minutes(5);
 
 const decodeOutput = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(Schema.Struct({ value: Schema.String })),
+  Schema.fromJsonString(
+    Schema.Struct({
+      value: Schema.String,
+      timings: Schema.optional(Schema.Array(DesktopAppleSpeechTimingSchema)),
+    }),
+  ),
 );
 
 /** 16 kHz mono Float32 PCM to a 16-bit WAV that AVAudioFile reads. */
@@ -118,7 +123,7 @@ export const layer = Layer.effect(
           );
           switch (Number(exitCode)) {
             case 0:
-              return { ok: true, value: (yield* decodeOutput(stdout)).value } as const;
+              return { ok: true, ...(yield* decodeOutput(stdout)) } as const;
             case 2:
               return { ok: false, code: "unsupported-locale" } as const;
             case 3:

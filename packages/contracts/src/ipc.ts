@@ -1104,9 +1104,22 @@ export const DesktopMediaReadSchema = Schema.Struct({
 });
 export type DesktopMediaRead = typeof DesktopMediaReadSchema.Type;
 
+// Text offsets are UTF-16 and audio times are seconds into the supplied PCM.
+export const DesktopAppleSpeechTimingSchema = Schema.Struct({
+  from: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  to: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  start: Schema.Number,
+  end: Schema.Number,
+});
+export type DesktopAppleSpeechTiming = typeof DesktopAppleSpeechTimingSchema.Type;
+
 /** `value` is the resolved locale from `prepare` and the transcript from `transcribe`. */
 export const DesktopAppleSpeechResultSchema = Schema.Union([
-  Schema.Struct({ ok: Schema.Literal(true), value: Schema.String }),
+  Schema.Struct({
+    ok: Schema.Literal(true),
+    value: Schema.String,
+    timings: Schema.optional(Schema.Array(DesktopAppleSpeechTimingSchema)),
+  }),
   Schema.Struct({
     ok: Schema.Literal(false),
     code: Schema.Literals(["unavailable", "unsupported-locale", "failed"]),

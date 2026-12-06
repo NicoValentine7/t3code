@@ -1,4 +1,5 @@
 import { cleanJapaneseSpeech } from "./japaneseSpeechCleanup";
+import { repairJapaneseProsody } from "./prosodyCleanup";
 
 const SAMPLE_RATE = 16_000;
 // The desktop speech bridge accepts at most five minutes of mono PCM.
@@ -11,7 +12,7 @@ export interface ZenSpeechRecording {
 
 type RecordingResult = { blob: Blob } | { error: Error };
 
-async function decodeMonoSpeech(blob: Blob): Promise<Uint8Array> {
+async function decodeMonoSpeech(blob: Blob): Promise<Float32Array> {
   const decoder = new OfflineAudioContext(1, 1, SAMPLE_RATE);
   const audio = await decoder.decodeAudioData(await blob.arrayBuffer());
   let mono = audio;
@@ -23,8 +24,7 @@ async function decodeMonoSpeech(blob: Blob): Promise<Uint8Array> {
     source.start();
     mono = await downmix.startRendering();
   }
-  const samples = mono.getChannelData(0);
-  return new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength);
+  return mono.getChannelData(0);
 }
 
 export async function startZenSpeech(): Promise<ZenSpeechRecording> {
@@ -113,11 +113,16 @@ export async function startZenSpeech(): Promise<ZenSpeechRecording> {
     });
     if (cancelled) throw abortError();
     const transcript = await speech
-      .transcribe({ locale: preparation.value, pcm })
+      .transcribe({
+        locale: preparation.value,
+        pcm: new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength),
+      })
       .catch(() => null);
     if (cancelled) throw abortError();
     if (!transcript?.ok) throw new Error("文字起こしができませんでした。");
-    return cleanJapaneseSpeech(transcript.value.trim());
+    return cleanJapaneseSpeech(
+      repairJapaneseProsody(transcript.value, transcript.timings ?? [], pcm).trim(),
+    );
   };
 
   return {

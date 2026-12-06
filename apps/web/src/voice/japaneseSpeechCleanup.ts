@@ -1,5 +1,4 @@
-const protectedSpans =
-  /\x60\x60\x60[\s\S]*?(?:\x60\x60\x60|$)|\x60[^\x60\n]*(?:\x60|(?=\n|$))|「[^」]*(?:」|$)|『[^』]*(?:』|$)|“[^”]*(?:”|$)|"[^"\n]*(?:"|(?=\n|$))/gu;
+import { protectedSpeechSpans } from "./prosodyCleanup";
 
 const edits: ReadonlyArray<readonly [RegExp, string]> = [
   [/とかさ。[\p{Zs}\t]*(?:あ[、，][\p{Zs}\t]*)?(?=もし|例えば|ちなみに)/gu, "とか、"],
@@ -47,7 +46,7 @@ export function cleanJapaneseSpeech(transcript: string): string {
 
   let result = "";
   let cursor = 0;
-  for (const span of transcript.matchAll(protectedSpans)) {
+  for (const span of transcript.matchAll(protectedSpeechSpans)) {
     result += editProse(transcript.slice(cursor, span.index)) + span[0];
     cursor = span.index + span[0].length;
   }

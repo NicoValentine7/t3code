@@ -113,8 +113,12 @@ describe("AppleSpeech", () => {
     },
   );
 
-  it.effect("transcribes Float32 PCM through a 16-bit WAV file", () => {
-    const { layer, commands, written } = setup({ stdout: '{"value":"hello"}', exitCode: 0 });
+  it.effect("preserves Japanese audio timing through the WAV transcription path", () => {
+    const timings = [{ from: 0, to: 2, start: 0, end: 0.00025 }];
+    const { layer, commands, written } = setup({
+      stdout: JSON.stringify({ value: "あれ", timings }),
+      exitCode: 0,
+    });
     // An unaligned Buffer view: Buffer.slice and subarray do not copy.
     const pcm = new Uint8Array(17);
     new DataView(pcm.buffer).setFloat32(1, 0, true);
@@ -123,15 +127,15 @@ describe("AppleSpeech", () => {
     new DataView(pcm.buffer).setFloat32(13, 2, true);
     return Effect.gen(function* () {
       const result = yield* (yield* AppleSpeech.AppleSpeech).transcribe(
-        "en-US",
+        "ja-JP",
         Buffer.from(pcm.buffer).subarray(1),
       );
-      assert.deepEqual(result, { ok: true, value: "hello" });
+      assert.deepEqual(result, { ok: true, value: "あれ", timings });
       assert.deepEqual(commands, [
         [
           "/app/Resources/apple-speech/t3-apple-speech",
           "transcribe",
-          "en-US",
+          "ja-JP",
           "/tmp/recording.wav",
         ],
       ]);

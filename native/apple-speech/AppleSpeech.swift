@@ -1,6 +1,6 @@
 // t3-apple-speech available                      -> {"value":"en-US,fr-FR,..."}
 // t3-apple-speech prepare <locale>               -> {"value":"en-US"}  (resolved locale)
-// t3-apple-speech transcribe <locale> <wav-path> -> {"value":"..."}    (transcript)
+// t3-apple-speech transcribe <locale> <wav-path> -> {"value":"...", "timings":[...]} (Japanese transcript)
 // Exit codes are consumed by AppleSpeech.ts; failures print one message line to stderr.
 
 import Foundation
@@ -23,7 +23,8 @@ struct AppleSpeech {
       case ("prepare", 2):
         try write(try await AppleSpeechEngine.prepare(arguments[1]))
       case ("transcribe", 3):
-        try write(try await AppleSpeechEngine.transcribe(arguments[1], file: URL(fileURLWithPath: arguments[2])))
+        let transcript = try await AppleSpeechEngine.transcribe(arguments[1], file: URL(fileURLWithPath: arguments[2]))
+        FileHandle.standardOutput.write(try JSONEncoder().encode(transcript))
       default:
         fail(.usage, "Unknown command.")
       }
