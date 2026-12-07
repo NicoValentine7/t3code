@@ -12,6 +12,7 @@ import {
   RunId,
   RuntimeRequestId,
   ThreadId,
+  TurnItemId,
   type OrchestrationV2Command,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
@@ -379,7 +380,14 @@ it.effect.each(["running", "waiting"])(
       ]);
       assert.deepEqual(
         committed?.effects.map((effect) => effect.request),
-        [{ type: "provider-runtime.continue", sourceRunId: runId, processLossCount: 1 }],
+        [
+          {
+            type: "provider-runtime.continue",
+            sourceRunId: runId,
+            processLossCount: 1,
+            toolItemIds: [TurnItemId.make("item:shell")],
+          },
+        ],
       );
     }),
 );
@@ -614,6 +622,9 @@ it.effect.each([
                   type: "provider-runtime.continue",
                   sourceRunId: runId,
                   processLossCount: trigger === "shutdown" ? 0 : 1,
+                  ...(background.turnItem.type === "command_execution"
+                    ? { toolItemIds: [TurnItemId.make(background.turnItem.id)] }
+                    : {}),
                 },
               ]
             : [],

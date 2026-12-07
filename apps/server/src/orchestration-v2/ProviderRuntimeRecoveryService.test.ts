@@ -465,7 +465,13 @@ it.effect.each([
     : scenario.startsWith("running")
       ? "running"
       : scenario;
-  const resent = scenario === "starting-scheduled" || scenario === "running-delegated";
+  const resent = [
+    "starting",
+    "running",
+    "starting-other-request",
+    "starting-scheduled",
+    "running-delegated",
+  ].includes(scenario);
   const terminalized =
     status === "preparing" ||
     scenario === "starting-own-request" ||

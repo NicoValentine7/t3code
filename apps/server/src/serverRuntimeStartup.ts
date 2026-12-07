@@ -11,6 +11,7 @@ import {
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Console from "effect/Console";
@@ -34,6 +35,7 @@ import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
 import { flushCompileCache } from "./compileCache.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
+import { openUpdateDrainSocket } from "./orchestration-v2/UpdateDrainSocket.ts";
 import * as EffectWorker from "./orchestration-v2/EffectWorker.ts";
 import * as LegacyV1ThreadImporter from "./orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
@@ -488,6 +490,19 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
       ),
     ),
   );
+
+  if (serverConfig.mode === "desktop" && (yield* HostProcess.Platform) === "darwin") {
+    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+    yield* openUpdateDrainSocket(serverConfig.stateDir, (request) =>
+      commandGate.awaitCommandReady.pipe(Effect.andThen(() => worker.updateDrain(request))),
+    ).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Local update drain socket unavailable; automatic update must defer", {
+          reason: error.reason,
+        }),
+      ),
+    );
+  }
 
   const startup = Effect.gen(function* () {
     yield* Effect.logDebug("startup phase: starting keybindings runtime");

@@ -11018,7 +11018,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             ...(toolExposure === undefined ? {} : { toolExposure }),
           } satisfies T3AcpInstructionState;
           const userText =
-            flavor.rewriteUserText === undefined
+            flavor.rewriteUserText === undefined ||
+            turnInput.restartContinuationOfRunId !== undefined
               ? turnInput.message.text
               : yield* flavor
                   .rewriteUserText(turnInput.message.text, turnInput)
@@ -11542,6 +11543,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             yield* Ref.set(handledBackgroundTaskIdsInActiveTurn, new Set());
             // Continuations consume existing wake traffic without re-prompting ACP.
             const isContinuationTurn =
+              turnInput.restartContinuationOfRunId === undefined &&
               (postSettleContinuationEnabled || followsAgentWorkState) &&
               acpIsProviderContinuationMessage(turnInput.message);
             const isAppOwnedWakeTurn = acpIsAppOwnedWakeTurn(turnInput.message);

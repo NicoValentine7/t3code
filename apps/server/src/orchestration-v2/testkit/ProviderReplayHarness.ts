@@ -292,6 +292,7 @@ export function layerWithRegistry<Error>(
       SqlClient.SqlClient,
       MigrationError | PlatformError.PlatformError | SqlError
     >;
+    readonly attachmentsDir?: string;
     readonly runEffectWorker?: boolean;
     readonly runContinuationWorker?: boolean;
     readonly recoverOnStartup?: boolean;
@@ -308,6 +309,7 @@ export function layerWithRegistry<Error>(
   } = {},
 ): Layer.Layer<
   | Orchestrator.OrchestratorV2
+  | ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService
   | EffectOutbox.EffectOutboxV2
   | EffectWorker.OrchestrationEffectWorkerV2
   | EventSink.EventSinkV2
@@ -318,7 +320,14 @@ export function layerWithRegistry<Error>(
 > {
   const layerServerConfig = Layer.effect(
     ServerConfig.ServerConfig,
-    makeReplayServerConfig(scenario.name).pipe(Effect.orDie),
+    makeReplayServerConfig(scenario.name).pipe(
+      Effect.map((config) =>
+        options.attachmentsDir === undefined
+          ? config
+          : { ...config, attachmentsDir: options.attachmentsDir },
+      ),
+      Effect.orDie,
+    ),
   ).pipe(Layer.provide(NodeServices.layer));
   // A thread without a worktree would otherwise fall back to process.cwd(), so checkpoints
   // would run git against the checkout running the tests and race its other users.
@@ -619,7 +628,13 @@ export function layerWithRegistry<Error>(
   const layerEffectWorkerProvided = EffectWorker.layer.pipe(
     Layer.provide(Layer.merge(layerStores, layerEffectExecutorProvided)),
   );
+  const layerRecovery = ProviderRuntimeRecoveryService.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(layerStores, layerEventSinkProvided, IdAllocator.layer, layerServerSettings),
+    ),
+  );
   const layerReplayRuntime = Layer.mergeAll(
+    layerRecovery,
     layerEffectOutboxProvided,
     layerOrchestratorProvided,
     layerProviderSessionManagerProvided,
@@ -646,17 +661,7 @@ export function layerWithRegistry<Error>(
           ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService.use(
             (recovery) => recovery.recover,
           ).pipe(Effect.orDie),
-        ).pipe(
-          Layer.provide(ProviderRuntimeRecoveryService.layer),
-          Layer.provide(
-            Layer.mergeAll(
-              layerStores,
-              layerEventSinkProvided,
-              IdAllocator.layer,
-              layerServerSettings,
-            ),
-          ),
-        )
+        ).pipe(Layer.provide(layerRecovery))
       : Layer.empty;
   return Layer.effect(
     Orchestrator.OrchestratorV2,

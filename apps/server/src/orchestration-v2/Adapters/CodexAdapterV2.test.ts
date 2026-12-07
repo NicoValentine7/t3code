@@ -1657,6 +1657,54 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       };
     });
 
+  it.effect("sends the full restart prompt in the native turn/start request", () =>
+    Effect.gen(function* () {
+      const nativeThreadId = "restarted-thread";
+      const nativeTurnId = "restarted-turn";
+      const prompt = "Unanswered user request\n  再開時の原文をすべて渡す 🧪\n";
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario: "restart-prompt",
+          entries: [
+            ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt }),
+            {
+              type: "emit_inbound",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                },
+              },
+            },
+          ],
+        }),
+      );
+      yield* harness.runtime.startTurn({
+        ...makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("restart-attempt"),
+          text: prompt,
+        }),
+        restartContinuationOfRunId: RunId.make("interrupted-run"),
+      });
+      yield* harness.firstTerminal;
+      assert.equal(harness.terminalEvents()[0]?.status, "completed");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect.each([
     { serverName: "t3-code", asked: true, expected: { own: true } },
     // A server T3 Code did not register, or a request T3 Code did not make: named as ever.

@@ -4331,10 +4331,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             | ProviderAdapter.ProviderAdapterV2SteerInput,
             "message"
           >,
+          verbatim = false,
         ) {
           const inputItems: Array<CodexSchema.V2TurnStartParams__UserInput> = [];
           const text = yield* providerMessageTextWithAttachmentPaths({
-            text: codexSkillMentionText(turnInput.message.text),
+            text: verbatim ? turnInput.message.text : codexSkillMentionText(turnInput.message.text),
             attachments: turnInput.message.attachments,
             resolveExtractedTextPath: (path) =>
               DocumentText.resolveExtractedTextPath(path).pipe(
@@ -9119,7 +9120,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               }
               yield* startNativeTurn(
                 turnInput,
-                !continuation ? yield* toCodexInput(turnInput) : [],
+                turnInput.resume !== true &&
+                  (!continuation ||
+                    turnInput.message.text.length > 0 ||
+                    turnInput.message.attachments.length > 0)
+                  ? yield* toCodexInput(turnInput, continuation)
+                  : [],
               );
             }).pipe(
               Effect.mapError(

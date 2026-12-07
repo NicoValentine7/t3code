@@ -1,6 +1,13 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as Recovery from "./ProviderRuntimeRecoveryService.ts";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
+  EventId,
   MessageId,
   type ModelSelection,
   type OrchestrationV2ProviderCapabilities,
@@ -943,4 +950,227 @@ it.live.each(accountSwitchModes)(
         assert.deepEqual(messages, ["first", "second", "third"]);
       }).pipe(Effect.provide(ProviderReplayHarness.layerWithRegistry({ name }, layerRegistry)));
     }),
+);
+
+it.live.each(["native", "reconstructed", "missing-attachment"] as const)(
+  "redelivers the interrupted request through shutdown and startup (%s)",
+  (mode) =>
+    Effect.gen(function* () {
+      const cwd = yield* checkpointWorkspace("restart-delivery");
+      const dir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
+        prefix: "t3-restart-delivery-",
+      });
+      const databaseLayer = SqlitePersistence.layerFromPath(
+        (yield* Path.Path).join(dir, "state.sqlite"),
+      ).pipe(Layer.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)));
+      const threadId = ThreadId.make("restart-delivery");
+      const original = "更新直前の依頼\n  空白と改行を維持する 🧪\n" + "条件AとB。".repeat(64);
+      const attachments = ["second", "first"].map((id) => ({
+        id,
+        type: "file" as const,
+        name: id + ".txt",
+        mimeType: "text/plain",
+        sizeBytes: 1,
+      }));
+      for (const attachment of attachments)
+        yield* (yield* FileSystem.FileSystem).writeFileString(
+          (yield* Path.Path).join(dir, attachment.name),
+          "a",
+        );
+      const state = yield* Ref.make<RestartAdapterState>({
+        activeTurn: null,
+        opened: [],
+        started: [],
+        closedSessionCount: 0,
+        failedReplacementOpen: false,
+      });
+      const base = makeRestartAdapter(state);
+      const runtime = (after: boolean) =>
+        ProviderReplayHarness.layerWithRegistry(
+          { name: "restart-delivery" },
+          ProviderAdapterRegistry.layerSingle({
+            ...base,
+            openSession: (args) =>
+              base.openSession(args).pipe(
+                Effect.map((session) => ({
+                  ...session,
+                  resumeThread: (request) =>
+                    after && mode === "reconstructed"
+                      ? Effect.fail(
+                          new ProviderAdapter.ProviderAdapterResumeThreadError({
+                            driver,
+                            providerSessionId: args.providerSessionId,
+                            providerThreadId: request.providerThread.id,
+                          }),
+                        )
+                      : session.resumeThread(request),
+                  ensureThread: (request) =>
+                    session.ensureThread(request).pipe(
+                      Effect.map((thread) =>
+                        after && mode === "reconstructed"
+                          ? {
+                              ...thread,
+                              nativeThreadRef: {
+                                driver,
+                                nativeId: "replacement",
+                                strength: "strong" as const,
+                              },
+                            }
+                          : thread,
+                      ),
+                    ),
+                })),
+              ),
+          }),
+          {
+            databaseLayer,
+            attachmentsDir: dir,
+            runEffectWorker: false,
+            continueThreadsAfterServerUpdate: true,
+          },
+        );
+      const awaitTurn = (sink: EventSink.EventSinkV2["Service"], afterSequence: number) =>
+        sink.stream({ threadId, afterSequence }).pipe(
+          Stream.filter(
+            (row) =>
+              row.event.type === "provider-turn.updated" && row.event.payload.status === "running",
+          ),
+          Stream.runHead,
+        );
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const orch = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const sink = yield* EventSink.EventSinkV2;
+          const recovery = yield* Recovery.ProviderRuntimeRecoveryService;
+          yield* orch.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("restart-create"),
+            threadId,
+            projectId: ProjectId.make("project-restart"),
+            title: "Restart",
+            createdBy: "user",
+            creationSource: "web",
+            modelSelection: initialSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: cwd,
+          });
+          yield* orch.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("submission"),
+            threadId,
+            messageId: MessageId.make("original-message"),
+            text: original,
+            attachments,
+            createdBy: "user",
+            creationSource: "web",
+            modelSelection: initialSelection,
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* worker.drain();
+          yield* awaitTurn(sink, 0);
+          const active = (yield* Ref.get(state)).activeTurn!;
+          const now = yield* DateTime.now;
+          yield* sink.write({
+            events: [
+              {
+                id: EventId.make("restart-tool"),
+                type: "turn-item.updated",
+                threadId,
+                runId: active.input.runId,
+                occurredAt: now,
+                payload: {
+                  id: TurnItemId.make("cut-command"),
+                  type: "command_execution",
+                  threadId,
+                  runId: active.input.runId,
+                  nodeId: active.input.rootNodeId,
+                  providerThreadId: active.input.providerThread.id,
+                  providerTurnId: active.providerTurnId,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: 2,
+                  status: "running",
+                  title: "Writing",
+                  startedAt: now,
+                  updatedAt: now,
+                  completedAt: null,
+                  input: "record --once item-7",
+                },
+              },
+            ],
+          });
+          yield* orch.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("queue-submission"),
+            threadId,
+            messageId: MessageId.make("queued-message"),
+            text: "Use the next batch",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "queue_after_active" },
+          });
+          yield* recovery.prepareForShutdown;
+          yield* recovery.reconcile("shutdown");
+        }).pipe(Effect.provide(runtime(false))),
+      );
+      if (mode === "missing-attachment")
+        yield* (yield* FileSystem.FileSystem).remove((yield* Path.Path).join(dir, "second.txt"));
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const orch = yield* Orchestrator.OrchestratorV2;
+          const sink = yield* EventSink.EventSinkV2;
+          const after = yield* sink.latestSequence({ threadId });
+          yield* (yield* Recovery.ProviderRuntimeRecoveryService).recover;
+          yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+          const projection = yield* orch.getThreadProjection(threadId);
+          const resumed = (yield* Ref.get(state)).activeTurn!.input;
+          assert.lengthOf(projection.runs, 3);
+          const continuation = projection.runs.find(
+            (r) => r.restartContinuationOfRunId !== undefined,
+          )!;
+          if (mode === "missing-attachment") {
+            assert.equal(continuation.status, "failed");
+            assert.lengthOf((yield* Ref.get(state)).started, 1);
+            return;
+          }
+          const queued = projection.runs.find((r) => r.userMessageId === "queued-message");
+          assert.equal(queued?.status, "queued");
+          assert.notEqual(queued?.queueHeld, true);
+          assert.equal(resumed.runId, continuation.id);
+          assert.include(resumed.message.text, original);
+          assert.include(resumed.message.text, "record --once item-7");
+          assert.include(resumed.message.text, "confirm it did not take effect");
+          assert.deepEqual(resumed.message.attachments, attachments);
+          assert.equal(resumed.restartContinuationOfRunId, projection.runs[0]!.id);
+          assert.deepEqual(
+            projection.turnItems.filter((i) => i.type === "user_message").map((i) => i.text),
+            [original],
+          );
+          assert.deepEqual(
+            projection.messages.filter((m) => m.createdBy === "user").map((m) => m.text),
+            [original, "Use the next batch"],
+          );
+          assert.equal(
+            projection.attempts.find((a) => a.id === continuation.activeAttemptId)
+              ?.restartSessionMode,
+            mode,
+          );
+          assert.isTrue(
+            projection.turnItems.some(
+              (i) =>
+                i.type === "notification" &&
+                i.summary ===
+                  (mode === "native"
+                    ? "Resumed in the same provider session"
+                    : "Resumed in a new session using saved conversation history"),
+            ),
+          );
+          yield* awaitTurn(sink, after);
+        }).pipe(Effect.provide(runtime(true))),
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
 );

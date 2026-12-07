@@ -168,6 +168,8 @@ export const layerExecutor: Layer.Layer<
             return continueRestartedRun({
               threadId: effect.threadId,
               sourceRunId,
+              toolItemIds: effect.request.toolItemIds,
+              queuedRunIds: effect.request.queuedRunIds,
               ...(effect.request.processLossCount === undefined
                 ? {}
                 : { processLossCount: effect.request.processLossCount }),
@@ -815,6 +817,7 @@ const retryWhileLocked = <A>(settlement: Effect.Effect<A, EffectOutbox.EffectOut
 type ClaimFilter = Omit<Parameters<EffectOutbox.EffectOutboxV2Shape["claimNext"]>[0], "workerId">;
 
 export interface OrchestrationEffectWorkerV2Shape {
+  readonly updateDrain: EffectOutbox.EffectOutboxV2Shape["updateDrain"];
   readonly awaitWork: Effect.Effect<void>;
   readonly runOnce: (input?: {
     readonly maxRunningTitleGenerations?: number;
@@ -1056,6 +1059,9 @@ export const layerWithOptions = (
       );
 
       return OrchestrationEffectWorkerV2.of({
+        updateDrain: Effect.fn("OrchestrationEffectWorkerV2.updateDrain")((request) =>
+          outbox.updateDrain(request),
+        ),
         awaitWork: outbox.awaitAvailable,
         runOnce,
         runRecoveryOnce: runOnce({ excludeRestartContinuations: true }),

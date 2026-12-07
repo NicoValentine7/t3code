@@ -7,6 +7,7 @@ import {
   MessageId,
   type OrchestrationV2Run,
   type RunId,
+  type TurnItemId,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -245,6 +246,8 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
   function* (input: {
     readonly threadId: ThreadId;
     readonly sourceRunId: RunId;
+    readonly toolItemIds?: readonly TurnItemId[] | undefined;
+    readonly queuedRunIds?: readonly RunId[] | undefined;
     readonly processLossCount?: number;
     readonly cause?: BackgroundWorkLossCause;
   }) {
@@ -325,6 +328,36 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       projection.providerTurns,
       projection.attempts,
     );
+    // Follow the original IDs across repeated restarts. A settled turn only owes its background note.
+    const previous = note.settled ? undefined : sourceMessage?.notification?.restartInput;
+    const sourceItems = note.settled
+      ? []
+      : (yield* threads.getThreadRecords(input.threadId, ["turnItems"], {
+          turnItemRunIds: [source.id],
+          turnItemTypes: ["user_message"],
+        })).turnItems;
+    const messageIds = [
+      ...new Set([
+        ...(previous?.messageIds ?? []),
+        ...((sourceMessage === undefined || sourceMessage.createdBy === "user") && !note.settled
+          ? [source.userMessageId]
+          : []),
+        ...sourceItems
+          .toSorted((a, b) => a.ordinal - b.ordinal)
+          .flatMap((item) =>
+            item.runId === source.id &&
+            item.type === "user_message" &&
+            item.createdBy === "user" &&
+            item.status !== "pending" &&
+            item.inputIntent !== "queued_turn"
+              ? [item.messageId]
+              : [],
+          ),
+      ]),
+    ];
+    const toolItemIds = [
+      ...new Set([...(previous?.toolItemIds ?? []), ...(input.toolItemIds ?? [])]),
+    ];
     const noteText =
       note.work.length === 0
         ? undefined
@@ -332,7 +365,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
     const text =
       noteText === undefined
         ? CONTINUE_PROMPT
-        : note.settled
+        : note.settled && toolItemIds.length === 0
           ? noteText
           : `${noteText}\n\n${CONTINUE_PROMPT}`;
     yield* threads
@@ -350,8 +383,13 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
               ? "The agent runtime exited and stopped background work"
               : note.settled
                 ? "T3 Code restarted and stopped background work"
-                : "T3 Code restarted and resumed this turn",
+                : messageIds.length || toolItemIds.length
+                  ? "Resuming the interrupted turn"
+                  : "T3 Code restarted and resumed this turn",
           detail: text,
+          ...(messageIds.length || toolItemIds.length
+            ? { restartInput: { messageIds, toolItemIds } }
+            : {}),
         },
         attachments: [],
         modelSelection: source.modelSelection,
@@ -359,6 +397,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
         createdBy: "agent",
         creationSource: "server",
         restartContinuationOfRunId: input.sourceRunId,
+        ...(input.queuedRunIds?.length ? { restartQueuedRunIds: input.queuedRunIds } : {}),
       })
       .pipe(
         // Disabled instances, and threads above a policy ceiling, cannot resume; still run success

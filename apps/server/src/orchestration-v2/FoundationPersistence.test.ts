@@ -675,6 +675,7 @@ it.effect.each([false])("groups shutdown commits with rollback=%s", (fail) => {
       Effect.provideService(
         EffectWorker.OrchestrationEffectWorkerV2,
         EffectWorker.OrchestrationEffectWorkerV2.of({
+          updateDrain: () => Effect.die("unrequested drain"),
           awaitWork: Effect.void,
           runRecoveryOnce: Effect.succeed(false),
           runOnce: () => Effect.succeed(false),
@@ -3044,6 +3045,7 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
         Effect.provideService(
           EffectWorker.OrchestrationEffectWorkerV2,
           EffectWorker.OrchestrationEffectWorkerV2.of({
+            updateDrain: () => Effect.die("unrequested drain"),
             awaitWork: Effect.void,
             runRecoveryOnce: Effect.succeed(false),
             runOnce: () => Effect.succeed(false),
@@ -3261,6 +3263,7 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
         Effect.provideService(
           EffectWorker.OrchestrationEffectWorkerV2,
           EffectWorker.OrchestrationEffectWorkerV2.of({
+            updateDrain: () => Effect.die("unrequested drain"),
             awaitWork: Effect.void,
             runRecoveryOnce: Effect.succeed(false),
             runOnce: () => Effect.succeed(false),

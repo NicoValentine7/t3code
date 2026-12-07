@@ -955,6 +955,7 @@ export function orchestrationV2RunWorkStartedAt(
 
 export const OrchestrationV2RunAttempt = Schema.Struct({
   id: RunAttemptId,
+  restartSessionMode: Schema.optional(Schema.Literals(["native", "reconstructed"])),
   // Provider-thread rows can be reused after recovery; retain the native input destination.
   nativeThreadId: Schema.optional(Schema.String),
   runId: RunId,
@@ -1591,7 +1592,14 @@ export const OrchestrationV2NotificationSource = kindUnionWithFallback(
 );
 export type OrchestrationV2NotificationSource = typeof OrchestrationV2NotificationSource.Type;
 
+export const OrchestrationV2RestartInput = Schema.Struct({
+  messageIds: Schema.Array(MessageId),
+  toolItemIds: Schema.Array(TurnItemId),
+});
+export type OrchestrationV2RestartInput = typeof OrchestrationV2RestartInput.Type;
+
 export const OrchestrationV2Notification = Schema.Struct({
+  restartInput: Schema.optional(OrchestrationV2RestartInput),
   source: OrchestrationV2NotificationSource,
   outcome: OrchestrationV2NotificationOutcome,
   summary: TrimmedNonEmptyString,
@@ -3782,6 +3790,7 @@ export const OrchestrationV2Command = Schema.Union([
     modelSelection: Schema.optional(ModelSelection),
     sourcePlanRef: Schema.optional(Schema.Struct({ threadId: ThreadId, planId: PlanId })),
     restartContinuationOfRunId: Schema.optional(RunId),
+    restartQueuedRunIds: Schema.optional(Schema.Array(RunId)),
     usageLimitContinuationOfRunId: Schema.optional(RunId),
     manualContinuationOfRunId: Schema.optional(RunId),
     steerFollowUpOfRunId: Schema.optional(RunId),

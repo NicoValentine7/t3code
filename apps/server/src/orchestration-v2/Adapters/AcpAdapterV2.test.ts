@@ -1328,6 +1328,7 @@ describe("AcpAdapterV2", () => {
         code: "NOT_FOUND",
         retryable: true,
       } as const;
+      const original = "再開時の原文\n  末尾の空白 🧪  ";
       const promptTexts: Array<string> = [];
       // Checks 1, 3 and 4 fail: turn 1 resumes and completes, turn 2 fails after one resume.
       let checks = 0;
@@ -1339,6 +1340,7 @@ describe("AcpAdapterV2", () => {
         flavor: {
           driver: ACP_TEST_DRIVER,
           capabilities: AcpProviderCapabilitiesV2,
+          rewriteUserText: (text) => Effect.succeed(text.trim()),
           steersWithPrompt: () => true,
           watchPromptOutcome: (_sessionId, turnStart) =>
             Effect.sync(() => {
@@ -1393,16 +1395,23 @@ describe("AcpAdapterV2", () => {
       });
       const runTurn = (ordinal: number) =>
         Effect.gen(function* () {
-          yield* runtime.startTurn(
-            makeTurnInput({
-              threadId,
-              providerThread,
-              instanceId,
-              runtimePolicy,
-              now: yield* DateTime.now,
-              ordinal,
-            }),
-          );
+          const input = makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal,
+          });
+          yield* runtime.startTurn({
+            ...input,
+            ...(ordinal === 1
+              ? {
+                  restartContinuationOfRunId: RunId.make("interrupted-acp-run"),
+                  message: { ...input.message, text: original },
+                }
+              : {}),
+          });
           return Array.from(
             yield* runtime.events.pipe(
               Stream.takeUntil((event) => event.type === "turn.terminal"),
@@ -1422,6 +1431,7 @@ describe("AcpAdapterV2", () => {
       const resumed = yield* runTurn(1);
       const completed = resumed.at(-1);
       assert.equal(completed?.type === "turn.terminal" ? completed.status : null, "completed");
+      assert.include(promptTexts[0], original);
       assert.deepEqual(promptTexts.slice(1), ["continue"]);
       assert.deepEqual(retryTitles(resumed), ["Provider retry", "Provider recovered"]);
 

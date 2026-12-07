@@ -9,6 +9,8 @@ import {
   latestProviderTurnForAttempt,
   withMessageSenderNote,
   type CheckpointId,
+  type OrchestrationV2RestartInput,
+  type ChatAttachment,
   type MessageId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ContextHandoff,
@@ -38,6 +40,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as EffectAcpErrors from "effect-acp/errors";
 
+import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import {
   CLAUDE_PROVIDER,
@@ -96,6 +99,53 @@ import {
   restartCancelledBackgroundWorkNote,
   stoppedDelegatedTasksNote,
 } from "./RestartBackgroundNote.ts";
+
+const encodeRestartMetadata = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
+/** Read bodies and attachments from their original rows, outside the history-summary budget. */
+const readRestartInput = Effect.fn("ProviderTurnStartService.readRestartInput")(function* (
+  store: Pick<ProjectionStore.ProjectionStoreV2Shape, "getMessagesById" | "getTurnItem">,
+  threadId: ThreadId,
+  manifest: OrchestrationV2RestartInput,
+) {
+  const messages = yield* store.getMessagesById(threadId, manifest.messageIds);
+  const parts: string[] = [];
+  const attachments: ChatAttachment[] = [];
+  for (const id of manifest.messageIds) {
+    const message = messages.get(id);
+    if (!message || message.role !== "user" || message.createdBy !== "user") return undefined;
+    parts.push(
+      `Unanswered user request ${yield* encodeRestartMetadata({ messageId: id, attachments: message.attachments.map((a) => a.id) })}\n${message.text}`,
+    );
+    attachments.push(...message.attachments);
+  }
+  for (const itemId of manifest.toolItemIds) {
+    const item = yield* store.getTurnItem({ threadId, itemId });
+    if (!item) return undefined;
+    let args: unknown;
+    switch (item.type) {
+      case "command_execution":
+      case "dynamic_tool":
+        args = item.input;
+        break;
+      case "file_change":
+        args = item.changes ?? item.fileName;
+        break;
+      case "file_search":
+        args = item.pattern;
+        break;
+      case "web_search":
+        args = item.patterns;
+        break;
+      default:
+        return undefined;
+    }
+    parts.push(
+      `Interrupted operation ${yield* encodeRestartMetadata({ itemId, tool: item.type === "dynamic_tool" ? item.toolName : item.type, arguments: args, status: item.status })}`,
+    );
+  }
+  return { text: parts.join("\n\n"), attachments };
+});
 
 export class ProviderTurnStartError extends Schema.TaggedError<ProviderTurnStartError>()(
   "ProviderTurnStartError",
@@ -425,6 +475,7 @@ export const layer: Layer.Layer<
     const contextHandoffService = yield* ContextHandoffService.ContextHandoffServiceV2;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
     const fileSystem = yield* FileSystem.FileSystem;
+    const serverConfig = yield* ServerConfig.ServerConfig;
     const path = yield* Path.Path;
     const projects = yield* ProjectService.ProjectService;
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
@@ -834,7 +885,7 @@ export const layer: Layer.Layer<
         resumeSource !== undefined
           ? projection.messages.find((source) => source.id === resumeSource.userMessageId)
           : undefined;
-      const providerMessage = unsentResumeMessage ?? message;
+
       const settleStartFailure = Effect.fn("ProviderTurnStartService.settleStartFailure")(
         function* (failed: {
           readonly signal: string;
@@ -866,6 +917,49 @@ export const layer: Layer.Layer<
           });
         },
       );
+      const manifest =
+        run.restartContinuationOfRunId === undefined
+          ? undefined
+          : message.notification?.restartInput;
+      const replay =
+        manifest === undefined
+          ? undefined
+          : yield* readRestartInput(projectionStore, threadId, manifest);
+      const unavailableAttachment = replay?.attachments.length
+        ? yield* Effect.gen(function* () {
+            const { attachmentsDir } = serverConfig;
+            for (const attachment of replay.attachments) {
+              const filename = resolveAttachmentPath({ attachmentsDir, attachment });
+              if (filename === null) return true;
+              const stat = yield* fileSystem.stat(filename).pipe(Effect.option);
+              if (
+                Option.isNone(stat) ||
+                stat.value.type !== "File" ||
+                Number(stat.value.size) !== attachment.sizeBytes
+              )
+                return true;
+            }
+            return false;
+          })
+        : false;
+      if ((manifest !== undefined && replay === undefined) || unavailableAttachment) {
+        yield* settleStartFailure({
+          signal: "restart-input-unavailable",
+          title: "Could not recover the interrupted request",
+          error: new Error(
+            "An original message, attachment, or interrupted tool record is unavailable.",
+          ),
+        });
+        return;
+      }
+      const providerMessage =
+        replay === undefined
+          ? (unsentResumeMessage ?? message)
+          : {
+              ...message,
+              text: `${message.text}\n\n${replay.text}`,
+              attachments: replay.attachments,
+            };
       if (
         expandAssistantCitationsForProvider(providerMessage.text).length >
         PROVIDER_SEND_TURN_MAX_INPUT_CHARS
@@ -1396,10 +1490,12 @@ export const layer: Layer.Layer<
       let resumeFellBack = false;
       const messageText = withMessageSenderNote(
         providerMessage,
-        projectComposerContextForProvider({
-          text: providerMessage.text,
-          records: providerMessage.context?.records ?? [],
-        }),
+        replay !== undefined
+          ? providerMessage.text
+          : projectComposerContextForProvider({
+              text: providerMessage.text,
+              records: providerMessage.context?.records ?? [],
+            }),
       );
       const slashCommand = isSlashCommandMessage(providerMessage);
       const goalDriver =
@@ -2155,7 +2251,14 @@ export const layer: Layer.Layer<
                 importedNativeSession,
               }),
         );
-        if (resumed._tag === "Success") {
+        const matchesRestartSession =
+          resumed._tag === "Success" &&
+          (manifest === undefined ||
+            (resumed.success.nativeThreadRef?.strength === "strong" &&
+              resumed.success.nativeThreadRef.driver === providerThread.nativeThreadRef?.driver &&
+              resumed.success.nativeThreadRef.nativeId ===
+                providerThread.nativeThreadRef.nativeId));
+        if (resumed._tag === "Success" && matchesRestartSession) {
           const context = handoffContextForThread(resumed.success);
           context.budget = yield* Effect.cached(context.budget);
           resumedHandoffContext = context;
@@ -2327,7 +2430,8 @@ export const layer: Layer.Layer<
         retryHandoff.attachments.length > 0 ||
         sideChatHandoff !== undefined ||
         restartNote !== "" ||
-        noteContinuation;
+        noteContinuation ||
+        replay !== undefined;
       // Pending context turns the resume into a prompted turn, which needs no native resume.
       if (
         manualResume &&
@@ -2372,6 +2476,13 @@ export const layer: Layer.Layer<
       };
       const runningAttempt: OrchestrationV2RunAttempt = {
         ...attempt,
+        ...(run.restartContinuationOfRunId === undefined
+          ? {}
+          : resumeFellBack
+            ? { restartSessionMode: "reconstructed" as const }
+            : sameNativeThread && loadedProviderThread.nativeThreadRef?.nativeId != null
+              ? { restartSessionMode: "native" as const }
+              : {}),
         ...(runningProviderThread.nativeThreadRef?.nativeId == null
           ? {}
           : { nativeThreadId: runningProviderThread.nativeThreadRef.nativeId }),
@@ -2569,7 +2680,7 @@ export const layer: Layer.Layer<
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
-          const startInput = noteContinuation ? promptedInput : turnInput;
+          const startInput = noteContinuation && replay === undefined ? promptedInput : turnInput;
           const { resume: _resume, ...contextInput } = startInput;
           const { message: resumeMessage, resume: _resumeIntent, ...resumeInput } = startInput;
           const missedAttachments =
@@ -2621,6 +2732,39 @@ export const layer: Layer.Layer<
                 : Effect.void,
             ),
           );
+          if (
+            manifest !== undefined &&
+            (resumeFellBack || runningAttempt.restartSessionMode === "native")
+          ) {
+            const itemId = idAllocator.derive.userTurnItem({ messageId: message.id });
+            yield* Effect.gen(function* () {
+              const item = yield* projectionStore.getTurnItem({ threadId, itemId });
+              if (item?.type !== "notification") return;
+              const at = yield* DateTime.now;
+              yield* eventSink.write({
+                events: [
+                  {
+                    id: yield* idAllocator.allocate.event({ threadId }),
+                    type: "turn-item.updated",
+                    threadId,
+                    runId,
+                    occurredAt: at,
+                    payload: {
+                      ...item,
+                      updatedAt: at,
+                      summary: resumeFellBack
+                        ? "Resumed in a new session using saved conversation history"
+                        : "Resumed in the same provider session",
+                    },
+                  },
+                ],
+              });
+            }).pipe(
+              Effect.catchCause(() =>
+                Effect.logWarning("Failed to record restart delivery notice", { runId }),
+              ),
+            );
+          }
           // Serialize acceptance writes against dropped-terminal restoration so neither overwrites the other.
           yield* inlineDeliveryLock.withPermits(1)(
             Effect.gen(function* () {
@@ -2734,6 +2878,9 @@ export const layer: Layer.Layer<
                     type: "run-attempt.updated" as const,
                     payload: {
                       ...runningAttempt,
+                      ...(run.restartContinuationOfRunId === undefined
+                        ? {}
+                        : { restartSessionMode: "reconstructed" as const }),
                       nativeThreadId: replacement.nativeThreadRef.nativeId,
                     },
                   },

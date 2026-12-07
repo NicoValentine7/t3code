@@ -173,6 +173,31 @@ const cancelledItem = (
         updatedAt: now,
       };
 
+function recoveryReferences(
+  projection: ProjectionStore.ProjectionRuntimeRecoveryState,
+  source: OrchestrationV2ThreadProjection["runs"][number],
+) {
+  const toolItemIds = projection.turnItems
+    .filter(
+      (item) =>
+        item.runId === source.id &&
+        (item.status === "running" || item.status === "pending" || item.status === "waiting") &&
+        (item.type === "command_execution" ||
+          item.type === "dynamic_tool" ||
+          item.type === "file_change" ||
+          item.type === "file_search" ||
+          item.type === "web_search"),
+    )
+    .map((item) => item.id);
+  const queuedRunIds = projection.runs
+    .filter((run) => run.status === "queued" && !run.queueHeld)
+    .map((run) => run.id);
+  return {
+    ...(toolItemIds.length ? { toolItemIds } : {}),
+    ...(queuedRunIds.length ? { queuedRunIds } : {}),
+  };
+}
+
 export const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -441,7 +466,7 @@ export const make = Effect.gen(function* () {
           .map((message) => message.id),
       );
       // A saved user message the provider never accepted stays available through the held queue.
-      const retryableRuns = unstartedRuns.filter((run) =>
+      const unsentUserRuns = unstartedRuns.filter((run) =>
         retryableMessageIds.has(run.userMessageId),
       );
       // Nobody reviews a delegated, agent-sent or scheduled prompt, so it is sent again instead.
@@ -450,10 +475,11 @@ export const make = Effect.gen(function* () {
             queuedMessages.some(
               (message) =>
                 message.id === run.userMessageId &&
-                !retryableMessageIds.has(message.id) &&
                 message.notification === undefined &&
                 message.delegatedCompletion === undefined &&
-                (message.scheduledTaskId !== undefined || message.creationSource === "mcp"),
+                (retryableMessageIds.has(message.id) ||
+                  message.scheduledTaskId !== undefined ||
+                  message.creationSource === "mcp"),
             ),
           )
         : [];
@@ -512,6 +538,7 @@ export const make = Effect.gen(function* () {
           payload: run,
         });
       }
+      const retryableRuns = unsentUserRuns.filter((run) => !resentRuns.includes(run));
       const keptRuns = [...retryableRuns, ...resentRuns];
       for (const run of keptRuns) {
         for (const attempt of projection.attempts.filter(
@@ -589,6 +616,8 @@ export const make = Effect.gen(function* () {
           runs.push(run);
           continue;
         }
+        if (run.status === "queued" && resentRuns.length > 0 && retryableRuns.length === 0)
+          continue;
         if (run.queueHeld === true && retryableRuns.length === 0) continue;
         events.push({
           id: yield* allocateEventId(),
@@ -1043,6 +1072,7 @@ export const make = Effect.gen(function* () {
               request: {
                 type: "provider-runtime.continue",
                 sourceRunId: continuationRun.id,
+                ...recoveryReferences(projection, continuationRun),
                 processLossCount,
               },
             },
@@ -1239,6 +1269,7 @@ export const make = Effect.gen(function* () {
                 request: {
                   type: "provider-runtime.continue",
                   sourceRunId: run.id,
+                  ...recoveryReferences(projection, run),
                   processLossCount: 0,
                 },
               },
