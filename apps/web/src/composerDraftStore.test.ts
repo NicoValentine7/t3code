@@ -594,6 +594,44 @@ describe("composerDraftStore context persistence", () => {
   });
 });
 
+it("keeps a submitted revision through reload and leaves later edits and other threads intact", async () => {
+  const sharedStorage = createMemoryStorage();
+  vi.stubGlobal("localStorage", sharedStorage);
+  vi.resetModules();
+  try {
+    const first = await import("./composerDraftStore");
+    const sent = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("submitted"));
+    const other = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("other"));
+    first.useComposerDraftStore.getState().setPrompt(sent, "確定した入力");
+    first.useComposerDraftStore.getState().addFiles(sent, [makeFile("attached")]);
+    first.useComposerDraftStore.getState().setPrompt(other, "別スレッド");
+    first.stageComposerDraftSend(sent, "receipt-one");
+
+    vi.resetModules();
+    const restarted = await import("./composerDraftStore");
+    expect(restarted.useComposerDraftStore.getState().getComposerDraft(sent)).toMatchObject({
+      prompt: expect.stringContaining("確定した入力"),
+      files: [{ id: "attached" }],
+    });
+
+    restarted.useComposerDraftStore.getState().setPrompt(sent, "後から編集");
+    restarted.flushComposerDrafts();
+    expect(first.acknowledgeComposerDraftSend(sent, "receipt-one")).toBe(false);
+
+    restarted.stageComposerDraftSend(sent, "receipt-two");
+    expect(restarted.acknowledgeComposerDraftSend(sent, "receipt-two")).toBe(true);
+    vi.resetModules();
+    const afterReceipt = await import("./composerDraftStore");
+    expect(afterReceipt.useComposerDraftStore.getState().getComposerDraft(sent)).toBeNull();
+    expect(afterReceipt.useComposerDraftStore.getState().getComposerDraft(other)?.prompt).toBe(
+      "別スレッド",
+    );
+  } finally {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  }
+});
+
 describe("composerDraftStore thread contexts", () => {
   const threadId = ThreadId.make("thread-with-context");
   const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, threadId);

@@ -116,6 +116,7 @@ import {
   composerFileNeedsReattach,
   composerDraftHasUserContent,
   composerTargetKey,
+  flushComposerDrafts,
   readComposerDraftPrompt,
   resolveLiveComposerDraftTarget,
   useComposerDraftStore,
@@ -1757,6 +1758,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const retainedContextPayloads = useRetainedContextPayloads(composerDraftTargetKey);
 
+  const flushNextPromptChange = useRef(false);
+  const flushCommittedDraftInput = useStableCallback(() => {
+    try {
+      flushComposerDrafts();
+    } catch {
+      setThreadError(activeThreadId, resolveMessage(msg("Could not save the draft.")));
+    }
+  });
+  const onComposerInputCommit = useStableCallback(() => {
+    flushNextPromptChange.current = true;
+    // The commit can reach the store either during the event or in ProseMirror's DOM flush.
+    queueMicrotask(flushCommittedDraftInput);
+  });
+
   const onPromptChange = (
     nextPrompt: string,
     nextCursor: number,
@@ -1908,6 +1923,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     for (const attachment of attachmentChanges.queuedAttachmentsToRestore) {
       onRestoreEditingQueuedAttachment?.(attachment);
+    }
+    if (textChanged && flushNextPromptChange.current) {
+      flushNextPromptChange.current = false;
+      flushCommittedDraftInput();
     }
     setComposerCursor(nextCursor);
     updateTrigger(trigger);
@@ -3088,7 +3107,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       event.stopPropagation();
       if (folders.length > 0) addComposerFoldersStable(folders);
       if (files.length > 0) {
-        void addComposerAttachments(files, { skipImageInlineChip: bypassAutoAttachment });
+        void addComposerAttachments(files, { skipImageInlineChip: bypassAutoAttachment }).then(
+          flushCommittedDraftInput,
+        );
       }
       return;
     }
@@ -3103,7 +3124,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         htmlImageContent === "image-and-text" ||
         (pastedContext && htmlImageContent === "only-image"),
     });
-    if (imagesBesideText.length > 0) void addComposerAttachments(imagesBesideText);
+    if (imagesBesideText.length > 0) {
+      void addComposerAttachments(imagesBesideText).then(flushCommittedDraftInput);
+    }
     if (pastedContext) return;
     if (!foldPastedText(paste.text, bypassAutoAttachment)) {
       return;
@@ -4000,6 +4023,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   "relative transition-opacity duration-150",
                   composerSendHeld && "opacity-65",
                 )}
+                onCompositionEndCapture={onComposerInputCommit}
+                onPasteCapture={onComposerInputCommit}
               >
                 {previewFile ? (
                   <ComposerFilePreviewDialog

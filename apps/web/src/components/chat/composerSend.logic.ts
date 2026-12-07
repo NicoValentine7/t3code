@@ -9,7 +9,6 @@ import type {
 import { msg } from "gt-react";
 import { m, type MessageResolver } from "../../i18n/messages";
 import { collectInlineContextIds } from "../../lib/composerContextReferences";
-import type { ComposerThreadDraftState } from "../../composerDraftStore";
 
 export async function resolveScratchSendProject(input: {
   readonly activeProjectIsScratch: boolean;
@@ -44,28 +43,7 @@ export async function resolveScratchSendProject(input: {
   }
 }
 
-/** Compare user content, including edited image bytes, without treating upload metadata as an edit. */
-export function composerDraftContentChanged(
-  before: ComposerThreadDraftState | null,
-  after: ComposerThreadDraftState | null,
-): boolean {
-  if (before === after) return false;
-  if (!before || !after) return true;
-  const sameIds = (left: ReadonlyArray<{ id: string }>, right: ReadonlyArray<{ id: string }>) =>
-    left.length === right.length && left.every((item, index) => item.id === right[index]?.id);
-  return (
-    before.prompt !== after.prompt ||
-    !sameIds(before.images, after.images) ||
-    before.images.some((image, index) => image.file !== after.images[index]?.file) ||
-    !sameIds(before.files, after.files) ||
-    before.terminalContexts !== after.terminalContexts ||
-    before.previewAnnotations !== after.previewAnnotations ||
-    before.reviewComments !== after.reviewComments ||
-    before.threadContexts !== after.threadContexts ||
-    before.environmentContexts !== after.environmentContexts ||
-    before.replyTo !== after.replyTo
-  );
-}
+export { composerDraftContentChanged } from "../../composerDraftStore";
 
 /** Attached threads the prompt still links to; replacing linked text leaves stale records. */
 export function referencedThreadContexts(draft: {

@@ -7,14 +7,15 @@ import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
-import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
+import { COMPOSER_DRAFT_STORAGE_KEY, DraftId, useComposerDraftStore } from "~/composerDraftStore";
+import { readPendingComposerSend, updatePendingComposerSend } from "./chat/composerSendJournal";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import stylesheet from "~/index.css?inline";
 
@@ -36,7 +37,7 @@ import {
   threadWithHistory,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
-import { act, render } from "../../test/render";
+import { act, fakeTimers, render } from "../../test/render";
 
 const PNG = Uint8Array.from(
   atob(
@@ -148,7 +149,7 @@ it("a new draft does not load its reserved thread before the server lists it", a
 });
 
 it.each(["image only", "text with an image"] as const)(
-  "a failed first send (%s) keeps the new draft and lets the user copy any failed message text",
+  "a failed first send (%s) keeps the new draft and retries the original submission IDs",
   async (kind) => {
     using _environment = installFakeEnvironment([]);
     __setClientSettingsForTests({
@@ -157,11 +158,15 @@ it.each(["image only", "text with an image"] as const)(
     });
     const slug = kind.replaceAll(" ", "-");
     const draftId = DraftId.make(`draft-${slug}-refused`);
+    const threadId = ThreadId.make(`thread-${slug}-refused`);
+    const threadRef = scopeThreadRef(ENVIRONMENT_ID, threadId);
+    onTestFinished(async () => {
+      const pending = await readPendingComposerSend(threadRef);
+      if (pending) await updatePendingComposerSend(pending, []);
+    });
     useComposerDraftStore
       .getState()
-      .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
-        threadId: ThreadId.make(`thread-${slug}-refused`),
-      });
+      .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, { threadId });
     // A refusal fails at once; an interrupted launch would wait for a reconnect and be resent.
     using launch = holdRpc(
       ORCHESTRATION_V2_WS_METHODS.launchThread,
@@ -193,47 +198,40 @@ it.each(["image only", "text with an image"] as const)(
     if (kind === "text with an image") await insertText("Describe this");
     await userEvent.keyboard("{Enter}");
     await vi.waitFor(() => expect(launch.calls).toHaveLength(1));
-    await userEvent.keyboard("next draft");
+    expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.images).toHaveLength(1);
+    if (kind === "text with an image") {
+      await expect.element(editor).toHaveTextContent("Describe this");
+    }
+    const pending = await readPendingComposerSend(threadRef);
+    expect(pending?.attachments).toHaveLength(1);
+    const savedImage = pending?.attachments[0]?.file;
+    expect(await savedImage?.bytes()).toEqual(PNG);
+    await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
+    await insertText("next draft");
     await expect.element(editor).toHaveTextContent("next draft");
     launch.release();
 
-    await expect.element(page.getByText("Message not sent")).toBeVisible();
+    await expect.element(page.getByText("Message may not have been sent")).toBeVisible();
+    await page.getByRole("button", { name: "Retry", exact: true }).click();
+    await vi.waitFor(() => expect(launch.calls).toHaveLength(2));
+    const original = pending?.turns[0];
+    expect(launch.calls).toEqual([
+      expect.objectContaining({
+        commandId: original?.commandId,
+        initialMessage: expect.objectContaining({
+          messageId: original?.message.messageId,
+          text: original?.message.text,
+        }),
+      }),
+      expect.objectContaining({
+        commandId: original?.commandId,
+        initialMessage: expect.objectContaining({
+          messageId: original?.message.messageId,
+          text: original?.message.text,
+        }),
+      }),
+    ]);
     await expect.element(editor).toHaveTextContent("next draft");
-    if (kind === "image only") {
-      // With no text there is nothing to copy.
-      expect(page.getByText("Copy message", { exact: true }).query()).toBeNull();
-      return;
-    }
-
-    const copied = new DataTransfer();
-    using _copyText = vi
-      .spyOn(navigator.clipboard, "writeText")
-      .mockImplementation(async (text) => {
-        copied.setData("text/plain", text);
-      });
-    using _copy = vi.spyOn(navigator.clipboard, "write").mockImplementation(async (items) => {
-      for (const item of items) {
-        for (const type of item.types) {
-          const blob = await item.getType(type);
-          if (type.startsWith("image/")) copied.items.add(new File([blob], "shot.png", { type }));
-          else copied.setData(type, await blob.text());
-        }
-      }
-    });
-    await page.getByRole("button", { name: "Copy message", exact: true }).click();
-    await vi.waitFor(() => expect(copied.getData("text/plain")).toContain("Describe this"));
-    await editor.click();
-    await act(() =>
-      editor
-        .element()
-        .dispatchEvent(
-          new ClipboardEvent("paste", { clipboardData: copied, bubbles: true, cancelable: true }),
-        ),
-    );
-    expect(editor.element().textContent).toContain("Describe this");
-    await vi.waitFor(() =>
-      expect(page.getByRole("img", { name: "shot.png" }).elements()).toHaveLength(1),
-    );
   },
 );
 
@@ -404,11 +402,60 @@ it("a stashed prompt ending in a file chip restores with the chip", async () => 
   await expect.element(chip).toBeVisible();
 });
 
+it("persists paste and committed IME input before the draft debounce runs", async () => {
+  const threadId = ThreadId.make("immediate-composer-input");
+  const draftId = DraftId.make("immediate-composer-draft");
+  using _environment = installFakeEnvironment([]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, { threadId });
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  using _timers = fakeTimers();
+  const savedPrompt = () =>
+    JSON.parse(localStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) ?? "{}").state?.draftsByThreadKey[
+      draftId
+    ]?.prompt;
+  const clipboardData = new DataTransfer();
+  clipboardData.setData("text/plain", "貼り付け");
+  const element = editor.element();
+  await act(async () => {
+    element.dispatchEvent(
+      new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }),
+    );
+  });
+  expect(savedPrompt()).toBe("貼り付け");
+
+  await act(async () => {
+    element.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    const node = element.querySelector("p")?.firstChild;
+    if (!(node instanceof Text)) throw new Error("Composition text is missing");
+    node.data = "貼り付けと変換確定";
+    window.getSelection()?.collapse(node, node.length);
+    element.dispatchEvent(
+      new CompositionEvent("compositionend", { bubbles: true, data: "変換確定" }),
+    );
+  });
+  expect(savedPrompt()).toBe("貼り付けと変換確定");
+});
+
 it("a rejected send leaves the timeline when a new draft was typed meanwhile", async () => {
   const thread = threadWithHistory("rejected-send", 1);
+  let hold = true;
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
   using _environment = installFakeEnvironment([thread], {
     acceptCommands: true,
-    holdCommand: (command) => command.type === "message.dispatch",
+    holdCommand: (command) => hold && command.type === "message.dispatch",
   });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
@@ -430,14 +477,34 @@ it("a rejected send leaves the timeline when a new draft was typed meanwhile", a
   await vi.waitFor(() =>
     expect(dispatchedCommands().map((command) => command.type)).toContain("message.dispatch"),
   );
-  await expect.element(page.getByText("Failed prompt")).toBeVisible();
-  await userEvent.keyboard("Next draft");
+  const pending = await readPendingComposerSend(threadRef);
+  expect(pending?.turns[0]?.message.text).toBe("Failed prompt");
+  await expect.element(editor).toHaveTextContent("Failed prompt");
+  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
+  await insertText("Next draft");
 
   await rejectPendingCommand("Attachment 'sample.png' cannot be sent.");
 
   await expect.element(page.getByText("Attachment 'sample.png' cannot be sent.")).toBeVisible();
   await expect.element(page.getByText("Failed prompt")).not.toBeInTheDocument();
   expect(editor.element().textContent).toContain("Next draft");
+
+  hold = false;
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await vi.waitFor(async () => expect(await readPendingComposerSend(threadRef)).toBeNull());
+  expect(dispatchedCommands().filter((command) => command.type === "message.dispatch")).toEqual([
+    expect.objectContaining({
+      commandId: pending?.revision,
+      messageId: pending?.turns[0]?.message.messageId,
+      text: "Failed prompt",
+    }),
+    expect.objectContaining({
+      commandId: pending?.revision,
+      messageId: pending?.turns[0]?.message.messageId,
+      text: "Failed prompt",
+    }),
+  ]);
+  await expect.element(editor).toHaveTextContent("Next draft");
 });
 
 it("Enter on an empty prompt resumes an interrupted thread", async () => {

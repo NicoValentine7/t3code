@@ -2,6 +2,7 @@ import { msg, plural, part } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import {
+  CommandId,
   type EnvironmentId,
   type ModelSelection,
   type RuntimeMode,
@@ -10,26 +11,16 @@ import {
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { useNavigate } from "@tanstack/react-router";
-import { newMessageId } from "~/lib/utils";
-import { collapseExpandedComposerCursor } from "../../composer-logic";
-import {
-  type ComposerThreadTarget,
-  composerDraftHasUserContent,
-  type DraftId,
-  useComposerDraftStore,
-} from "../../composerDraftStore";
-import type { ComposerHandleRef } from "../../composerHandleContext";
+import { newMessageId, newThreadId, randomUUID } from "~/lib/utils";
+import { stageComposerDraftSend, type ComposerThreadTarget } from "../../composerDraftStore";
 import { releaseDraftAttachments } from "../../lib/attachmentUploadQueue";
 import type { buildMessageContext } from "../../lib/composerContextRecords";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
-import { buildThreadRouteParams } from "../../threadRoutes";
 import { DEFAULT_INTERACTION_MODE } from "../../types";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
-  boundAttachmentIds,
   type ComposerSendSnapshot,
   deriveComposerSendTitle,
   type makeThreadErrorSetter,
@@ -40,19 +31,20 @@ import {
   draftSendState,
   type MultipleModelTarget,
   type prepareTurnAttachments,
-  restoreComposerDraft,
-  startFanoutThread,
 } from "./chatViewSend";
+import {
+  bindComposerJournalAttachments,
+  updatePendingComposerSend,
+  writePendingComposerSend,
+  type ComposerJournalTurn,
+  type PendingComposerSend,
+} from "./composerSendJournal";
 import type { useLocalDispatchState } from "./useLocalDispatchState";
 
 interface MultipleModelSendInput {
   readonly environmentId: EnvironmentId;
   readonly routeThreadKey: string;
-  readonly currentRouteThreadKeyRef: { readonly current: string | null };
-  readonly draftId: DraftId | null;
   readonly composerDraftTarget: ComposerThreadTarget;
-  readonly composerRef: ComposerHandleRef;
-  readonly promptRef: { current: string };
   readonly runtimeMode: RuntimeMode;
   readonly startFromOrigin: boolean;
   readonly worktreeRepositories: ReadonlyArray<{ readonly path: string }> | undefined;
@@ -60,34 +52,22 @@ interface MultipleModelSendInput {
   readonly setThreadError: ReturnType<typeof makeThreadErrorSetter>;
 }
 
-/**
- * Starts one background thread per selected model, each in its own worktree. Failed models
- * stay selected and the prompt comes back, either straight into this composer or, when the
- * user has moved on, through a "Restore prompt" toast.
- */
 export function useMultipleModelSend(input: MultipleModelSendInput) {
   const {
     environmentId,
     routeThreadKey,
-    currentRouteThreadKeyRef,
-    draftId,
     composerDraftTarget,
-    composerRef,
-    promptRef,
     runtimeMode,
     startFromOrigin,
     worktreeRepositories,
     resetLocalDispatch,
     setThreadError,
   } = input;
-  const navigate = useNavigate();
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
     reportFailure: false,
   });
-  const clearComposerDraftContent = useComposerDraftStore((store) => store.clearComposerContent);
   const fanoutSelectionsAtom = draftFanoutSelectionsAtom(routeThreadKey);
-  const { sendInFlight: sendInFlightRef, uncertainSubmissions: uncertainSubmissionsRef } =
-    draftSendState(routeThreadKey);
+  const { sendInFlight: sendInFlightRef } = draftSendState(routeThreadKey);
 
   return async ({
     threadId,
@@ -101,8 +81,9 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     usesAttachmentUploads,
     readFileBlockReason,
     buildOutgoingMessageContext,
-    isCurrentSend,
     draftChangedDuringPreparation,
+    finish,
+    onPending,
   }: {
     readonly threadId: ThreadId;
     readonly project: EnvironmentProject;
@@ -117,204 +98,123 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     readonly buildOutgoingMessageContext: (
       attachmentIds: ReadonlyArray<string>,
     ) => ReturnType<typeof buildMessageContext>;
-    /** False once a newer send from this composer started. */
-    readonly isCurrentSend: () => boolean;
     readonly draftChangedDuringPreparation: () => boolean;
+    readonly finish: (send: PendingComposerSend) => Promise<boolean>;
+    readonly onPending: (send: PendingComposerSend) => void;
   }) => {
-    const { attachments: attachmentsSnapshot } = sendSnapshot;
-    const failedSelections: ModelSelection[] = [];
-    let clearedDraft = false;
-    let releasedComposer = false;
-    let canRestoreDraft = () => false;
-    let startedCount = 0;
-    // Anything thrown here (an attachment the server can no longer take)
-    // fails every selection; the draft restore below still runs.
-    const sendResult = await settlePromise(async () => {
-      const attachments = await attachmentsPromise;
-      if (draftChangedDuringPreparation())
+    const originals = sendSnapshot.attachments;
+    const revision = CommandId.make(randomUUID());
+    const title = deriveComposerSendTitle(sendSnapshot);
+    const context = buildOutgoingMessageContext(originals.map((attachment) => attachment.id));
+    const turns = targets.map((target): ComposerJournalTurn => ({
+      commandId: CommandId.make(randomUUID()),
+      threadId: newThreadId(),
+      message: {
+        messageId: newMessageId(),
+        role: "user",
+        attachments: [],
+        ...withMessageContext({ text: target.text, context }),
+      },
+      modelSelection: target.selection,
+      titleSeed: title,
+      runtimeMode,
+      interactionMode: DEFAULT_INTERACTION_MODE,
+      bootstrap: {
+        createThread: {
+          projectId: project.id,
+          title,
+          modelSelection: target.selection,
+          runtimeMode,
+          interactionMode: DEFAULT_INTERACTION_MODE,
+          branch,
+          worktreePath: null,
+          createdAt,
+        },
+        prepareWorktree: {
+          projectCwd: project.workspaceRoot,
+          baseBranch: branch,
+          requireWorktree: true,
+          ...(startFromOrigin ? { startFromOrigin: true } : {}),
+          ...(worktreeRepositories ? { repositories: worktreeRepositories } : {}),
+        },
+        runSetupScript: true,
+      },
+      createdAt,
+    }));
+    const send: PendingComposerSend = {
+      revision,
+      source: scopeThreadRef(environmentId, threadId),
+      draftTarget: composerDraftTarget,
+      attachments: originals,
+      usesAttachmentUploads,
+      turns,
+    };
+
+    let journaled = false;
+    const result = await settlePromise(async () => {
+      if (draftChangedDuringPreparation()) {
         throw new Error(
           m(msg("Draft changed while preparing this message. Review it and send again.")),
         );
+      }
+      await writePendingComposerSend(send, () => {
+        if (!draftChangedDuringPreparation()) {
+          stageComposerDraftSend(composerDraftTarget, revision);
+        }
+      });
+      journaled = true;
+      const attachments = await attachmentsPromise;
       const fileBlockReason = readFileBlockReason();
       if (fileBlockReason !== null) throw new Error(fileBlockReason);
-      const context = buildOutgoingMessageContext(
-        boundAttachmentIds(attachments, attachmentsSnapshot),
-      );
-      const title = deriveComposerSendTitle(sendSnapshot);
-      clearComposerDraftContent(composerDraftTarget);
-      if (currentRouteThreadKeyRef.current === routeThreadKey) {
-        promptRef.current = "";
-        composerRef.current?.resetCursorState();
-      }
-      clearedDraft = true;
-      const clearedDraftSnapshot = useComposerDraftStore
-        .getState()
-        .getComposerDraft(composerDraftTarget);
-      const submittedSelections = appAtomRegistry.get(fanoutSelectionsAtom);
-      canRestoreDraft = () =>
-        currentRouteThreadKeyRef.current === routeThreadKey &&
-        isCurrentSend() &&
-        useComposerDraftStore.getState().getComposerDraft(composerDraftTarget) ===
-          clearedDraftSnapshot &&
-        appAtomRegistry.get(fanoutSelectionsAtom) === submittedSelections;
       setThreadError(threadId, null);
-      const starts = Promise.all(
-        targets.map(async (target) => {
-          const started = await startFanoutThread({
-            retryKey: JSON.stringify([
-              routeThreadKey,
-              target.selection.instanceId,
-              target.selection.model,
-              sendSnapshot.messageText,
-              // Context IDs survive draft restoration and attachment re-uploads.
-              context?.records.map((record) => record.contextId) ?? [],
-            ]),
-            model: target.selection.model,
-            uncertainSubmissions: uncertainSubmissionsRef.current,
-            start: (targetThreadId) => {
-              return startThreadTurn({
-                environmentId,
-                input: {
-                  threadId: targetThreadId,
-                  message: {
-                    messageId: newMessageId(),
-                    role: "user",
-                    attachments,
-                    ...withMessageContext({
-                      text: target.text,
-                      context,
-                    }),
-                  },
-                  modelSelection: target.selection,
-                  titleSeed: title,
-                  runtimeMode,
-                  interactionMode: DEFAULT_INTERACTION_MODE,
-                  bootstrap: {
-                    createThread: {
-                      projectId: project.id,
-                      title,
-                      modelSelection: target.selection,
-                      runtimeMode,
-                      interactionMode: DEFAULT_INTERACTION_MODE,
-                      branch,
-                      worktreePath: null,
-                      createdAt: createdAt,
-                    },
-                    prepareWorktree: {
-                      projectCwd: project.workspaceRoot,
-                      baseBranch: branch,
-                      requireWorktree: true,
-                      ...(startFromOrigin ? { startFromOrigin: true } : {}),
-                      ...(worktreeRepositories ? { repositories: worktreeRepositories } : {}),
-                    },
-                    runSetupScript: true,
-                  },
-                  createdAt: createdAt,
-                },
-              });
-            },
-            openThread: (threadId) =>
-              void navigate({
-                to: "/$environmentId/$threadId",
-                params: buildThreadRouteParams(scopeThreadRef(environmentId, threadId)),
-              }),
-          });
-          if (started) startedCount += 1;
-          else failedSelections.push(target.selection);
-        }),
+      const starts = await Promise.all(
+        turns.map((turn) =>
+          startThreadTurn({
+            environmentId,
+            input: bindComposerJournalAttachments(turn, originals, attachments),
+          }),
+        ),
       );
-      sendInFlightRef.current = false;
-      resetLocalDispatch();
-      releasedComposer = true;
-      await starts;
-      if (startedCount > 0) {
+      const remaining = turns.filter((_, index) => starts[index]?._tag === "Failure");
+      const count = turns.length - remaining.length;
+      if (count > 0) {
         toastManager.add(
           stackedThreadToast({
             type: "success",
             title: m(
               msg`${plural(
-                { count: startedCount },
+                { count },
                 {
-                  one: part`Started ${{ count: startedCount }} thread in background`,
-                  other: part`Started ${{ count: startedCount }} threads in background`,
+                  one: part`Started ${{ count }} thread in background`,
+                  other: part`Started ${{ count }} threads in background`,
                 },
               )}`,
             ),
           }),
         );
       }
-      if (failedSelections.length === 0 && usesAttachmentUploads) {
-        releaseDraftAttachments(attachmentsSnapshot);
-      }
-    });
-    if (sendResult._tag === "Failure") {
-      const error = squashAtomCommandFailure(sendResult);
-      failedSelections.push(...selections);
-      setThreadError(threadId, thrownErrorMessage(error, m) ?? m(msg("Failed to send messages.")));
-    }
-    const restoreFailedDraft = () => {
-      appAtomRegistry.set(fanoutSelectionsAtom, failedSelections);
-      if (clearedDraft) {
-        restoreComposerDraft(composerDraftTarget, sendSnapshot);
-        if (composerRef.current && currentRouteThreadKeyRef.current === routeThreadKey) {
-          promptRef.current = sendSnapshot.draftText;
-          composerRef.current.resetCursorState({
-            cursor: collapseExpandedComposerCursor(
-              sendSnapshot.draftText,
-              sendSnapshot.draftText.length,
-            ),
-            prompt: sendSnapshot.draftText,
-            detectTrigger: true,
-          });
-        }
-      }
-    };
-    if (failedSelections.length > 0) {
-      if (canRestoreDraft() && composerRef.current) {
-        restoreFailedDraft();
-      } else if (clearedDraft) {
-        const recoveryToastId = toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: m(msg("A background prompt could not be sent")),
-            description: m(
-              msg(
-                "Your newer draft is unchanged. Restore the failed prompt when this composer is empty.",
-              ),
-            ),
-            timeout: 0,
-            actionProps: {
-              children: m(msg("Restore prompt")),
-              onClick: () => {
-                if (
-                  !draftId ||
-                  !useComposerDraftStore.getState().getDraftSession(draftId) ||
-                  sendInFlightRef.current ||
-                  composerDraftHasUserContent(
-                    useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
-                  )
-                ) {
-                  toastManager.update(recoveryToastId, {
-                    description: m(
-                      msg(
-                        "Return to the original draft and send or clear its current prompt before restoring.",
-                      ),
-                    ),
-                  });
-                  return;
-                }
-                restoreFailedDraft();
-                void navigate({ to: "/draft/$draftId", params: { draftId } });
-                toastManager.close(recoveryToastId);
-              },
-            },
-          }),
+      if (appAtomRegistry.get(fanoutSelectionsAtom) === selections) {
+        appAtomRegistry.set(
+          fanoutSelectionsAtom,
+          remaining.length > 0 ? remaining.flatMap((turn) => turn.modelSelection ?? []) : null,
         );
       }
+      if (remaining.length > 0) {
+        await updatePendingComposerSend(send, remaining);
+        onPending({ ...send, turns: remaining });
+      } else if ((await finish(send)) && usesAttachmentUploads) {
+        releaseDraftAttachments(originals);
+      }
+    });
+    if (result._tag === "Failure") {
+      setThreadError(
+        threadId,
+        thrownErrorMessage(squashAtomCommandFailure(result), m) ??
+          m(msg("Failed to send messages.")),
+      );
+      if (journaled) onPending(send);
     }
-    if (!releasedComposer) {
-      sendInFlightRef.current = false;
-      resetLocalDispatch();
-    }
+    sendInFlightRef.current = false;
+    resetLocalDispatch();
   };
 }
