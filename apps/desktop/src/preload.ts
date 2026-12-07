@@ -12,6 +12,10 @@ import type {
 import { exposeClerkBridge } from "@clerk/electron/preload";
 import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 
+import {
+  ACQUIRE_COMPOSER_INPUT_LEASE,
+  RELEASE_COMPOSER_INPUT_LEASE,
+} from "./input-lease/channels.ts";
 import * as IpcChannels from "./ipc/channels.ts";
 import { mergeLegacyLocalStorage } from "./legacyLocalStorageMerge.ts";
 
@@ -111,6 +115,13 @@ function unwrapEnsureSshEnvironmentResult(result: unknown) {
     throw new Error(message);
   }
   return result as Awaited<ReturnType<DesktopBridge["ensureSshEnvironment"]>>;
+}
+
+if (clientPlatform === "darwin") {
+  contextBridge.exposeInMainWorld("composerInputLease", {
+    acquire: () => ipcRenderer.sendSync(ACQUIRE_COMPOSER_INPUT_LEASE) === true,
+    release: () => ipcRenderer.sendSync(RELEASE_COMPOSER_INPUT_LEASE) === true,
+  });
 }
 
 contextBridge.exposeInMainWorld("desktopBridge", {

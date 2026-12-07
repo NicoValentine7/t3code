@@ -9,15 +9,8 @@ user_idle_min_sec=${T3_ZEN_USER_IDLE_MIN_SEC:-20}
 state_db=${T3_ZEN_STATE_DB:-"$t3code_home/userdata/statev2.sqlite"}
 applications_dir=${T3_ZEN_APPLICATIONS_DIR:-"$HOME/Applications"}
 stage_dir=${T3_ZEN_STAGE_DIR:-"$HOME/.local/state/mac-app-updates/stage.noindex"}
-updater_cache_dir=${T3_ZEN_UPDATER_CACHE_DIR:-"$HOME/Library/Caches/nagi-t3-updater"}
 lock_root=${T3_ZEN_LOCK_DIR:-/tmp/com.fukuda.t3-zen-locks}
-swap_label=${T3_ZEN_SWAP_LABEL:-com.fukuda.swap-t3-zen}
-swap_runtime_dir=${T3_ZEN_SWAP_RUNTIME_DIR:-/tmp}
-swap_poll_sec=${T3_ZEN_SWAP_POLL_SEC:-2}
-swap_quiet_checks=${T3_ZEN_SWAP_QUIET_CHECKS:-4}
-quit_timeout_sec=${T3_ZEN_QUIT_TIMEOUT_SEC:-60}
 build_lock_timeout_sec=${T3_ZEN_BUILD_LOCK_TIMEOUT_SEC:-1800}
-lsregister_bin=${T3_ZEN_LSREGISTER:-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister}
 
 install_target="$applications_dir/Nagi T3.app"
 legacy_zen="$applications_dir/T3 Zen.app"
@@ -33,7 +26,6 @@ fi
 
 held_build=false
 held_stage=false
-held_swap=false
 cleanup_stage_temp=false
 
 is_lock_held() {
@@ -110,7 +102,6 @@ release_lock() {
 cleanup() {
   if [[ "$cleanup_stage_temp" == true ]]; then rm -rf -- "$stage_temp" || true; fi
   release_lock stage || true
-  if [[ "$held_swap" == true ]]; then release_lock swap || true; fi
   release_lock build || true
 }
 
@@ -343,25 +334,6 @@ is_app_bundle_running() {
   return 1
 }
 
-fallback_running() {
-  local pid executable
-  while read -r pid executable; do
-    case "$executable" in
-      */"T3 Code (Beta).app/Contents/"*|*/"T3 Code.app/Contents/"*) return 0 ;;
-    esac
-  done <<< "$processes"
-  return 1
-}
-
-launch_installed() {
-  processes=$(ps -axo pid=,comm=) || return 1
-  if fallback_running; then
-    printf 'Installed fork without launching while T3 Code is running: %s\n' "$install_target"
-    return 0
-  fi
-  open "$@" -a "$install_target"
-}
-
 any_target_running() {
   local bundle
   for bundle in "${target_bundles[@]}"; do
@@ -404,178 +376,14 @@ replace_bundle() (
   if [[ -n "$backup" ]]; then rm -rf -- "$backup"; fi
 )
 
-remove_legacy_bundles() {
-  local bundle
-  for bundle in "$legacy_zen"; do
-    if [[ -e "$bundle" || -L "$bundle" ]]; then
-      if [[ -x "$lsregister_bin" ]]; then
-        "$lsregister_bin" -u "$bundle" >/dev/null 2>&1 || true
-      fi
-      rm -rf -- "$bundle" || return 1
-    fi
-  done
-}
-
-bootout_swap() {
-  launchctl bootout "gui/$(id -u)/$swap_label" >/dev/null 2>&1 || true
-}
-
-finish_swap() {
-  # Keep build/stage locked until bootout and swap-lock release finish so a
-  # queued build_fork never observes a dying swap worker or bootouts a new one.
-  trap '' TERM INT HUP
-  bootout_swap
-  release_lock swap
-  release_lock stage
-  release_lock build
-  exit "$1"
-}
-
-attempt_staged_swap() {
-  local quiet_count=$1 idle bundle was_frontmost=false deadline escaped result=0
-  # Use the same acquisition order as the build. It cannot start while a swap quits the app.
-  acquire_lock build 0 || result=$?
-  if (( result == 1 )); then return 0; fi
-  if (( result != 0 )); then return "$result"; fi
-  acquire_lock stage 0 || result=$?
-  if (( result != 0 )); then
-    release_lock build
-    if (( result == 1 )); then return 0; fi
-    return "$result"
-  fi
-  if [[ ! -d "$stage_target" || -e "$manual_stage" ]]; then finish_swap 0; fi
-
-  if ! processes=$(ps -axo pid=,comm=); then
-    printf 'Could not inspect Nagi T3 bundle processes; keeping staged app\n' >&2
-  elif any_target_running && (( quiet_count < swap_quiet_checks )); then
-    # A bundle launched since the idle poll also needs the full quiet window.
-    :
-  else
-    if is_target_frontmost; then was_frontmost=true; fi
-    if idle=$(check_idle); then
-      trap '' TERM INT HUP
-      deadline=$((SECONDS + quit_timeout_sec))
-      for bundle in "${target_bundles[@]}"; do
-        if is_app_bundle_running "$bundle"; then
-          escaped=${bundle//\\/\\\\}
-          escaped=${escaped//\"/\\\"}
-          osascript -e "if application \"$escaped\" is running then" \
-            -e 'ignoring application responses' -e "tell application \"$escaped\" to quit" \
-            -e 'end ignoring' -e 'end if' >/dev/null 2>&1 || true
-        fi
-      done
-      while ! processes=$(ps -axo pid=,comm=) || any_target_running; do
-        if (( SECONDS >= deadline )); then
-          printf 'Timed out waiting for Nagi T3 to quit cleanly; keeping staged app at %s\n' "$stage_target" >&2
-          finish_swap 1
-        fi
-        sleep 0.2
-      done
-      if ! replace_bundle "$stage_target" "$install_target" || ! remove_legacy_bundles; then
-        printf 'Nagi T3 bundle replacement failed\n' >&2
-        finish_swap 1
-      fi
-      if [[ "$was_frontmost" == true ]]; then
-        launch_installed || finish_swap 1
-      else
-        launch_installed -g || finish_swap 1
-      fi
-      printf 'Installed fork: %s\n' "$install_target"
-      finish_swap 0
-    fi
-    printf '%s\n' "$idle" >&2
-  fi
-  release_lock stage
-  release_lock build
-}
-
-run_staged_swap() {
-  local quiet_count=0 idle result
-  if acquire_lock swap 0; then
-    :
-  else
-    result=$?
-    if (( result != 1 )); then return "$result"; fi
-    printf 'A staged swap worker already holds the swap lock\n'
+apply_staged() {
+  local tool="$HOME/work/tools/mac-app-updates/update.py" result=0
+  /usr/bin/python3 -B "$tool" nagi-swap "$stage_target" || result=$?
+  if (( result == 75 )); then
+    printf 'Nagi T3 update deferred; candidate retained at %s\n' "$stage_target"
     return 0
   fi
-
-  while true; do
-    if [[ ! -d "$stage_target" || -e "$manual_stage" ]]; then
-      attempt_staged_swap 0
-    elif idle=$(check_idle); then
-      quiet_count=$((quiet_count + 1))
-      if (( quiet_count >= swap_quiet_checks )) ||
-        { processes=$(ps -axo pid=,comm=) && ! any_target_running; }; then
-        attempt_staged_swap "$quiet_count"
-        quiet_count=0
-      fi
-    else
-      quiet_count=0
-      printf '%s\n' "$idle" >&2
-    fi
-    sleep "$swap_poll_sec"
-  done
-}
-
-xml_escape() {
-  local value=$1
-  value=${value//&/\&amp;}
-  value=${value//</\&lt;}
-  value=${value//>/\&gt;}
-  printf '%s' "$value"
-}
-
-schedule_swap() {
-  if is_lock_held swap; then
-    printf 'Updated the staged app for the active swap worker: %s\n' "$stage_target"
-    return 0
-  fi
-
-  local script_path="$swap_runtime_dir/$swap_label.sh"
-  local plist_path="$swap_runtime_dir/$swap_label.plist"
-  local log_path="$swap_runtime_dir/$swap_label.log"
-  local script_temp plist_temp name
-  mkdir -p -- "$swap_runtime_dir"
-  script_temp=$(mktemp "$script_path.XXXXXX")
-  plist_temp=$(mktemp "$plist_path.XXXXXX")
-  cp "$source_script" "$script_temp"
-  chmod 755 "$script_temp"
-  mv -f -- "$script_temp" "$script_path"
-  {
-    cat <<EOF_PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>$(xml_escape "$swap_label")</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>/bin/bash</string>
-    <string>$(xml_escape "$script_path")</string>
-    <string>--run-staged-swap</string>
-  </array>
-  <key>RunAtLoad</key><true/>
-  <key>StandardOutPath</key><string>$(xml_escape "$log_path")</string>
-  <key>StandardErrorPath</key><string>$(xml_escape "$log_path")</string>
-  <key>EnvironmentVariables</key>
-  <dict>
-EOF_PLIST
-    for name in HOME PATH T3CODE_HOME T3_ZEN_STATE_DB T3_ZEN_APPLICATIONS_DIR T3_ZEN_STAGE_DIR \
-      T3_ZEN_UPDATER_CACHE_DIR T3_ZEN_LOCK_DIR T3_ZEN_SWAP_LABEL T3_ZEN_SWAP_RUNTIME_DIR \
-      T3_ZEN_SWAP_POLL_SEC T3_ZEN_SWAP_QUIET_CHECKS T3_ZEN_QUIT_TIMEOUT_SEC \
-      T3_ZEN_BUILD_LOCK_TIMEOUT_SEC T3_ZEN_SWAP_POLICY T3_ZEN_USER_IDLE_MIN_SEC \
-      T3_ZEN_LSREGISTER; do
-      if [[ -n "${!name-}" ]]; then
-        printf '    <key>%s</key><string>%s</string>\n' "$name" "$(xml_escape "${!name}")"
-      fi
-    done
-    printf '  </dict>\n</dict>\n</plist>\n'
-  } > "$plist_temp"
-  mv -f -- "$plist_temp" "$plist_path"
-  bootout_swap
-  launchctl bootstrap "gui/$(id -u)" "$plist_path"
-  printf 'Scheduled auto-restart for %s\n' "$stage_target"
+  return "$result"
 }
 
 build_fork() {
@@ -628,6 +436,12 @@ build_fork() {
     [[ -f "$built_app/Contents/Resources/electron.icns" ]] && cp "$PWD/assets/fork/t3-zen.icns" "$built_app/Contents/Resources/electron.icns"
     rm -f "$built_app/Contents/Resources/Assets.car"
   fi
+  local native="$PWD/apps/desktop/src/input-lease"
+  local node_headers
+  node_headers=$(node -p 'require("node:path").resolve(process.execPath, "../../include/node")')
+  xcrun clang -std=c11 -O2 -Wall -Wextra -Werror -arch arm64 -bundle -undefined dynamic_lookup \
+    -I"$node_headers" "$native/input_lease.c" "$native/lease_node.c" \
+    -o "$built_app/Contents/Resources/input_lease.node"
   codesign --force --deep --sign - "$built_app" >/dev/null 2>&1 \
     || { echo "Failed to re-sign $built_app" >&2; return 1; }
   codesign --verify --deep --strict "$built_app" \
@@ -636,7 +450,6 @@ build_fork() {
   for old in "$PWD"/release.noindex/local-fork.*; do
     if [[ "$old" != "$output" ]]; then rm -rf -- "$old"; fi
   done
-  rm -rf -- "$updater_cache_dir"
 
   mkdir -p -- "$applications_dir" "$stage_dir"
   cleanup_stage_temp=true
@@ -646,25 +459,15 @@ build_fork() {
     printf 'Could not acquire the stage lock\n' >&2
     return 1
   fi
-  processes=$(ps -axo pid=,comm=)
-  if any_target_running; then
-    if [[ "$auto_restart" == false ]]; then : > "$manual_stage"; fi
-    replace_bundle "$stage_temp" "$stage_target"
-    if [[ "$auto_restart" == true ]]; then
-      rm -f -- "$manual_stage"
-      schedule_swap
-    else
-      printf 'Built fork (staged because T3 is running): %s\n' "$stage_target"
-    fi
+  if [[ "$auto_restart" == manual ]]; then : > "$manual_stage"; fi
+  replace_bundle "$stage_temp" "$stage_target"
+  if [[ "$auto_restart" != manual ]]; then rm -f -- "$manual_stage"; fi
+  release_lock stage
+  release_lock build
+  if [[ "$auto_restart" == yes ]]; then
+    apply_staged
   else
-    replace_bundle "$stage_temp" "$install_target"
-    remove_legacy_bundles
-    rm -rf -- "$stage_target"
-    rm -f -- "$manual_stage"
-    printf 'Installed fork: %s\n' "$install_target"
-    if [[ "$auto_restart" == true ]]; then
-      launch_installed
-    fi
+    printf 'Staged Nagi T3: %s\n' "$stage_target"
   fi
   printf 'Built fork: %s\n' "$built_app"
 }
@@ -676,28 +479,27 @@ main() {
   fi
 
   local mode=build arg
-  auto_restart=true
+  auto_restart=yes
   if [[ $# == 1 && "$1" == --run-staged-swap ]]; then
     mode=swap
   else
     for arg in "$@"; do
       case "$arg" in
-        --no-restart) auto_restart=false ;;
-        --restart) auto_restart=true ;;
+        --no-restart) auto_restart=manual ;;
+        --restart) auto_restart=yes ;;
+        --stage-only) auto_restart=scheduled ;;
         *) printf 'Unknown option: %s\n' "$arg" >&2; return 2 ;;
       esac
     done
   fi
-  [[ "$build_lock_timeout_sec" =~ ^(0|[1-9][0-9]{0,8})$ &&
-    "$quit_timeout_sec" =~ ^[1-9][0-9]{0,8}$ && "$swap_quiet_checks" =~ ^[1-9][0-9]{0,8}$ &&
-    "$swap_poll_sec" =~ ^[0-9]+([.][0-9]+)?$ ]] || { echo 'Invalid T3 Zen timeout or poll count' >&2; return 2; }
+  [[ "$build_lock_timeout_sec" =~ ^(0|[1-9][0-9]{0,8})$ ]] || { echo 'Invalid T3 Zen lock timeout' >&2; return 2; }
   (umask 077; mkdir -p -- "$lock_root")
   [[ -O "$lock_root" && ! -L "$lock_root" ]] || { echo 'Unsafe T3 Zen lock directory' >&2; return 2; }
   trap cleanup EXIT
   trap 'exit 129' HUP
   trap 'exit 130' INT
   trap 'exit 143' TERM
-  if [[ "$mode" == swap ]]; then run_staged_swap; else build_fork; fi
+  if [[ "$mode" == swap ]]; then apply_staged; else build_fork; fi
 }
 
 main "$@"

@@ -1,3 +1,4 @@
+import { installComposerInputLease } from "../input-lease/ComposerInputLease.ts";
 import { installNagiRecording } from "./methods/nagiRecording.ts";
 import { installNagiGate } from "./methods/nagiGate.ts";
 import { startFileDrag } from "./methods/fileDrag.ts";
@@ -100,6 +101,7 @@ import {
 } from "./methods/cliCommand.ts";
 
 export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers")(function* () {
+  yield* installComposerInputLease();
   const ipc = yield* DesktopIpc.DesktopIpc;
   yield* installNotificationBadge();
   yield* PreviewIpc.installPreviewEventForwarding();

@@ -1,3 +1,4 @@
+import { composerInputLease } from "./composerInputLease";
 import * as Equal from "effect/Equal";
 import { msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -523,9 +524,11 @@ export function useComposerSend(input: ComposerSendInput) {
         !readEnvironmentScope(send.source.environmentId, AuthOrchestrationOperateScope)
       )
         return false;
+      const release = composerInputLease.beginSend();
+      if (!release) return false;
       sendInFlightRef.current = true;
       const { environmentId } = send.source;
-      try {
+      const outcome = await settlePromise(async () => {
         const current = await readPendingComposerSend(send.source);
         if (current?.revision !== send.revision) return true;
         send = current;
@@ -568,15 +571,16 @@ export function useComposerSend(input: ComposerSendInput) {
         setThreadError(send.source.threadId, null);
         if (await finishComposerSend(send)) releaseDraftAttachments(send.attachments);
         return true;
-      } catch (error) {
-        setThreadError(
-          send.source.threadId,
-          thrownErrorMessage(error, m) ?? m(msg("Failed to send message.")),
-        );
-        return false;
-      } finally {
-        sendInFlightRef.current = false;
-      }
+      });
+      sendInFlightRef.current = false;
+      release();
+      if (outcome._tag === "Success") return outcome.value;
+      const error = squashAtomCommandFailure(outcome);
+      setThreadError(
+        send.source.threadId,
+        thrownErrorMessage(error, m) ?? m(msg("Failed to send message.")),
+      );
+      return false;
     },
   );
 
@@ -2162,7 +2166,7 @@ export function useComposerSend(input: ComposerSendInput) {
     if (ready && draftReady) return onSendLatest(...args);
   };
   const sendWithEnvironmentRefreshLatest = useStableCallback(sendWithEnvironmentRefresh);
-  const onSendWithRouting = async (...args: Parameters<typeof onSend>) => {
+  const sendWithRouting = async (...args: Parameters<typeof onSend>) => {
     args[0]?.preventDefault();
     const draftBeforeLookup = useComposerDraftStore
       .getState()
@@ -2206,5 +2210,15 @@ export function useComposerSend(input: ComposerSendInput) {
   };
   // No load-balancing refresh: it bails once the draft is no longer displayed, which is the
   // only time a detached send runs, so the draft keeps the environment it was dictated for.
+  const onSendWithRouting = async (...args: Parameters<typeof onSend>) => {
+    const release = composerInputLease.beginSend();
+    if (!release) {
+      args[0]?.preventDefault();
+      setThreadError(activeThread?.id ?? null, m(msg("Could not save the draft before sending.")));
+      return;
+    }
+    await sendWithRouting(...args).finally(release);
+  };
+
   return { onSend: onSendWithRouting };
 }

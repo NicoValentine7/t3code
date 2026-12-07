@@ -1,3 +1,4 @@
+import { composerInputLease } from "./composerInputLease";
 import { copySnapshot } from "./copySnapshot";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
@@ -1766,6 +1767,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       setThreadError(activeThreadId, resolveMessage(msg("Could not save the draft.")));
     }
   });
+  const allowComposerInput = (
+    event: { preventDefault(): void; stopPropagation(): void },
+    composition = false,
+  ) => {
+    if (composition ? composerInputLease.compositionStart() : composerInputLease.touch()) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setThreadError(activeThreadId, resolveMessage(msg("Could not save the draft.")));
+  };
   const onComposerInputCommit = useStableCallback(() => {
     flushNextPromptChange.current = true;
     // The commit can reach the store either during the event or in ProseMirror's DOM flush.
@@ -3761,6 +3771,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           activeElement instanceof Element &&
           activeElement.closest('[data-testid="composer-editor"]')
         ) {
+          composerInputLease.touch();
           onTypingGuardFocus();
         }
         if (composerControlsCollapsed && isInsideRestingComposerControlScope(activeElement)) {
@@ -4023,8 +4034,30 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   "relative transition-opacity duration-150",
                   composerSendHeld && "opacity-65",
                 )}
-                onCompositionEndCapture={onComposerInputCommit}
-                onPasteCapture={onComposerInputCommit}
+                onBeforeInputCapture={allowComposerInput}
+                onKeyDownCapture={(event) => {
+                  if (
+                    event.key.length === 1 ||
+                    event.key === "Backspace" ||
+                    event.key === "Delete" ||
+                    event.key === "Enter" ||
+                    event.key === "Process" ||
+                    event.key === "Dead"
+                  ) {
+                    allowComposerInput(event);
+                  }
+                }}
+                onCompositionStartCapture={(event) => allowComposerInput(event, true)}
+                onCompositionEndCapture={() => {
+                  onComposerInputCommit();
+                  composerInputLease.compositionEnd();
+                }}
+                onCutCapture={allowComposerInput}
+                onDropCapture={allowComposerInput}
+                onPasteCapture={(event) => {
+                  allowComposerInput(event);
+                  if (!event.defaultPrevented) onComposerInputCommit();
+                }}
               >
                 {previewFile ? (
                   <ComposerFilePreviewDialog
