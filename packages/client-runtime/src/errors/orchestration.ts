@@ -13,12 +13,6 @@ export function wasBootstrapThreadDeleted(error: unknown): boolean {
   );
 }
 
-export function wasBootstrapThreadNotCreated(error: unknown): boolean {
-  return (
-    isOrchestrationDispatchCommandError(error) && error.bootstrapThreadDisposition === "not-created"
-  );
-}
-
 export function wasLaunchThreadIdTaken(error: unknown): boolean {
   return isOrchestrationV2ThreadLaunchError(error) && error.threadIdTaken === true;
 }

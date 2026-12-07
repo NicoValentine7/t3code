@@ -149,9 +149,8 @@ async function fixture() {
   const installed = NodePath.join(applications, "Nagi T3.app");
   const staged = NodePath.join(stageDir, "Nagi T3 (Next).app");
   const locks = NodePath.join(root, "locks");
-  const runtime = NodePath.join(root, "runtime");
   const events = NodePath.join(root, "events");
-  const lsregisterEvents = NodePath.join(root, "lsregister-events");
+  const guardian = NodePath.join(home, "work/tools/mac-app-updates/update.py");
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     BASH_ENV: "",
@@ -161,18 +160,11 @@ async function fixture() {
     T3_ZEN_STATE_DB: database,
     T3_ZEN_APPLICATIONS_DIR: applications,
     T3_ZEN_STAGE_DIR: stageDir,
-    T3_ZEN_UPDATER_CACHE_DIR: NodePath.join(root, "cache"),
     T3_ZEN_LOCK_DIR: locks,
-    T3_ZEN_SWAP_LABEL: "local.fixture.swap-t3-zen",
-    T3_ZEN_SWAP_RUNTIME_DIR: runtime,
-    T3_ZEN_SWAP_POLL_SEC: "0.02",
-    T3_ZEN_SWAP_QUIET_CHECKS: "4",
     T3_ZEN_SWAP_POLICY: "idle",
     T3_ZEN_USER_IDLE_MIN_SEC: "20",
-    T3_ZEN_QUIT_TIMEOUT_SEC: "1",
     T3_ZEN_BUILD_LOCK_TIMEOUT_SEC: "3",
     T3_ZEN_BUILD_COMMAND: NodePath.join(bin, "fixture-build"),
-    T3_ZEN_LSREGISTER: NodePath.join(bin, "lsregister"),
     FIXTURE_EVENTS: events,
     FIXTURE_ROOT: root,
   };
@@ -181,7 +173,7 @@ async function fixture() {
   await Promise.all(
     [
       bin,
-      home,
+      NodePath.dirname(guardian),
       NodePath.dirname(database),
       NodePath.dirname(copiedScript),
       applications,
@@ -190,15 +182,36 @@ async function fixture() {
   );
   await Promise.all([
     NodeFSP.copyFile(script, copiedScript),
-    command("node", 'echo "unexpected legacy build" >&2; exit 99\n'),
+    NodeFSP.writeFile(
+      guardian,
+      `import os
+import sys
+from pathlib import Path
+
+action, candidate = sys.argv[1:]
+assert action == "nagi-swap"
+assert Path(candidate).is_dir()
+locks = Path(os.environ["T3_ZEN_LOCK_DIR"])
+assert not (locks / "build.lock").exists()
+assert not (locks / "stage.lock").exists()
+with open(os.environ["FIXTURE_EVENTS"], "a") as events:
+    print(action, candidate, file=events)
+status = int(os.environ.get("FIXTURE_GUARDIAN_STATUS", "0"))
+print(os.environ.get("FIXTURE_GUARDIAN_OUTCOME", "committed"),
+      file=sys.stderr if status == 1 else sys.stdout)
+sys.exit(status)
+`,
+    ),
+    command(
+      "node",
+      '[[ "$1" == -p ]] || { echo "unexpected legacy build" >&2; exit 99; }\nprintf "%s\\n" "$FIXTURE_ROOT/node-headers"\n',
+    ),
     command("launchctl", 'printf "launchctl %s\\n" "$*" >> "$FIXTURE_EVENTS"\n'),
     command("osascript", 'printf "quit %s\\n" "$*" >> "$FIXTURE_EVENTS"\n'),
     command("open", 'printf "open %s\\n" "$*" >> "$FIXTURE_EVENTS"\n'),
-    command("lsregister", 'printf "%s\\n" "$*" >> "$FIXTURE_ROOT/lsregister-events"\n'),
     command("ps", "exit 0\n"),
     command("ioreg", "echo '    |   \"HIDIdleTime\" = 20000000000'\n"),
     NodeFSP.writeFile(events, ""),
-    NodeFSP.writeFile(lsregisterEvents, ""),
   ]);
   const sqlite = (sql: string) =>
     NodeChildProcess.execFileSync("sqlite3", ["-init", "/dev/null", "-bail", database, sql], {
@@ -218,9 +231,7 @@ async function fixture() {
     installed,
     staged,
     locks,
-    runtime,
     events,
-    lsregisterEvents,
     env,
     command,
     sqlite,
@@ -580,7 +591,18 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     it.each([false, true])(
       "uses recent HID input only for the frontmost app (%s)",
       async (frontmost) => {
-        await using test = await stageFixture(frontmost);
+        await using test = await fixture();
+        const helper =
+          test.installed + "/Contents/Frameworks/Nagi T3 Helper.app/Contents/MacOS/Nagi T3 Helper";
+        await Promise.all([
+          test.command("ps", "echo " + shellQuote("42 " + helper)),
+          test.command(
+            "lsappinfo",
+            'if [[ "$1" == front ]]; then echo ASN:0x0-0x1; else echo ' +
+              shellQuote('"pid"=' + (frontmost ? "42" : "43")) +
+              "; fi",
+          ),
+        ]);
         test.env.T3_ZEN_SWAP_POLICY = "continue";
         expect(test.run("--check-idle")).toMatchObject({ status: 0, stdout: "idle\n" });
         await test.command("ioreg", "echo '    |   \"HIDIdleTime\" = 19999999999'\n");
@@ -593,197 +615,40 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
   },
 );
 
-async function stageFixture(frontmost = false) {
+async function stageFixture() {
   const test = await fixture();
-  await test.createSchema("runs", "provider_turns");
-  const legacy = NodePath.join(test.applications, "T3 Zen.app");
-  // A live helper alone still belongs to the bundle. The other process has
-  // the bundle path only as an argument and must never be treated as the app.
-  const processList = NodePath.join(test.root, "processes");
-  await Promise.all([
-    ...[test.installed, test.staged, legacy].map((path) =>
-      NodeFSP.mkdir(path, { recursive: true }),
-    ),
-    NodeFSP.writeFile(
-      processList,
-      [
-        "42 " +
-          test.installed +
-          "/Contents/Frameworks/Nagi T3 Helper.app/Contents/MacOS/Nagi T3 Helper",
-        "43 /bin/bash " + legacy + "/Contents/MacOS/legacy",
-        "",
-      ].join("\n"),
-    ),
-    test.command("ps", 'cat "$FIXTURE_ROOT/processes"\n'),
-    test.command(
-      "lsappinfo",
-      'if [[ "$1" == front ]]; then echo ASN:0x0-0x1; else echo \'"pid"=' +
-        (frontmost ? "42" : "43") +
-        ' "name"="front"\'; fi\n',
-    ),
-  ]);
+  await Promise.all([test.installed, test.staged].map((path) => NodeFSP.mkdir(path)));
   await Promise.all([
     NodeFSP.writeFile(NodePath.join(test.installed, "version"), "old"),
     NodeFSP.writeFile(NodePath.join(test.staged, "version"), "new"),
   ]);
-  return { ...test, legacy, processList };
-}
-
-async function recordGracefulQuit(test: Awaited<ReturnType<typeof stageFixture>>) {
-  await test.command(
-    "osascript",
-    ['printf "quit %s\\n" "$*" >> "$FIXTURE_EVENTS"', ': > "$FIXTURE_ROOT/processes"'].join("\n"),
-  );
+  return test;
 }
 
 async function readEvents(test: { events: string }) {
   return (await NodeFSP.readFile(test.events, "utf8")).trim().split("\n").filter(Boolean);
 }
 
-describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("staged fork desktop swap", () => {
-  it("swaps with a recoverable run active once there is a tool-free window", async () => {
+describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("guardian swap delegation", () => {
+  it.each([
+    ["committed", 0, 0],
+    ["lease-busy", 75, 0],
+    ["guardian-update-error", 1, 1],
+  ])("handles guardian's %s result", async (outcome, guardianStatus, shellStatus) => {
     await using test = await stageFixture();
-    test.env.T3_ZEN_SWAP_POLICY = "continue";
-    test.env.T3_ZEN_SWAP_QUIET_CHECKS = "2";
-    await recordContinuableRun(test);
-    await recordGracefulQuit(test);
-    test.sqlite(test.row("turn_items", "running", { run_id: "run" }));
-    await test.command(
-      "sleep",
-      [
-        '[[ "$1" == 0.02 ]] || exec /bin/sleep "$@"',
-        'printf "poll\\n" >> "$FIXTURE_EVENTS"',
-        'sqlite3 "$T3_ZEN_STATE_DB" "UPDATE ' +
-          tableName("turn_items") +
-          " SET status = 'completed'\"",
-      ].join("\n"),
-    );
-    const result = test.run("--run-staged-swap");
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.stderr).toContain("busy:in_flight_tools=1");
-    expect(result.stderr).toContain("continuable:runs=1");
-    expect((await readEvents(test)).slice(0, 3)).toEqual([
-      "poll",
-      "poll",
-      expect.stringContaining("to quit"),
-    ]);
-    expect(await NodeFSP.readFile(NodePath.join(test.installed, "version"), "utf8")).toBe("new");
-    expect(test.sqlite("SELECT status FROM " + tableName("runs"))).toBe("running\n");
-  });
+    test.env.FIXTURE_GUARDIAN_OUTCOME = outcome;
+    test.env.FIXTURE_GUARDIAN_STATUS = String(guardianStatus);
 
-  it.each([false, true])(
-    "waits through handoffs and preserves focus (frontmost: %s)",
-    async (frontmost) => {
-      await using test = await stageFixture(frontmost);
-      test.sqlite(test.row("runs", "running"));
-      await recordGracefulQuit(test);
-      // Advance database state at poll boundaries, independent of machine speed.
-      await test.command(
-        "sleep",
-        [
-          '[[ "$1" == 0.02 ]] || exec /bin/sleep "$@"',
-          'last=$(cat "$FIXTURE_ROOT/poll" 2>/dev/null || echo 0)',
-          "poll=$((last + 1))",
-          'printf "%s\\n" "$poll" > "$FIXTURE_ROOT/poll"',
-          'printf "poll %s\\n" "$poll" >> "$FIXTURE_EVENTS"',
-          'case "$poll" in',
-          '  1) sqlite3 "$T3_ZEN_STATE_DB" "DELETE FROM orchestration_v2_projection_runs" ;;',
-          '  4) sqlite3 "$T3_ZEN_STATE_DB" ' +
-            shellQuote(test.row("provider_turns", "running")) +
-            " ;;",
-          '  5) sqlite3 "$T3_ZEN_STATE_DB" "DELETE FROM orchestration_v2_projection_provider_turns" ;;',
-          "  10) exit 97 ;;",
-          "esac",
-        ].join("\n"),
-      );
-      const result = test.run("--run-staged-swap");
-      expect(result.status, result.stderr).toBe(0);
-      expect(result.stderr).toContain("busy:runs=1");
-      expect(result.stderr).toContain("busy:provider_turns=1");
-      const events = await readEvents(test);
-      expect(events.slice(0, 8)).toEqual(Array.from({ length: 8 }, (_, i) => "poll " + (i + 1)));
-      expect(events.slice(8)).toEqual([
-        expect.stringContaining('tell application "' + test.installed + '" to quit'),
-        "open " + (frontmost ? "" : "-g ") + "-a " + test.installed,
-        expect.stringMatching(/^launchctl bootout gui\/[0-9]+\/local\.fixture\.swap-t3-zen$/),
-      ]);
-      expect(await NodeFSP.readFile(NodePath.join(test.installed, "version"), "utf8")).toBe("new");
-      await expect(NodeFSP.stat(test.staged)).rejects.toMatchObject({ code: "ENOENT" });
-      await expect(NodeFSP.stat(test.legacy)).rejects.toMatchObject({ code: "ENOENT" });
-    },
-  );
-
-  it("rechecks for a new turn under the stage lock before sending quit", async () => {
-    await using test = await stageFixture();
-    await recordGracefulQuit(test);
-    test.env.T3_ZEN_SWAP_QUIET_CHECKS = "2";
-    await test.command(
-      "lsappinfo",
-      [
-        '[[ "$1" != front ]] || { echo ASN:0x0-0x1; exit; }',
-        'if [[ ! -f "$FIXTURE_ROOT/injected" ]]; then',
-        '  [[ -f "$T3_ZEN_LOCK_DIR/stage.lock/pid" ]] || exit 96',
-        '  : > "$FIXTURE_ROOT/injected"',
-        '  sqlite3 "$T3_ZEN_STATE_DB" ' + shellQuote(test.row("runs", "running")),
-        "fi",
-        'echo \'"pid"=43 "name"="other"\'',
-      ].join("\n"),
-    );
-    await test.command(
-      "sleep",
-      [
-        '[[ "$1" == 0.02 ]] || exec /bin/sleep "$@"',
-        'printf "poll\\n" >> "$FIXTURE_EVENTS"',
-        'if [[ -f "$FIXTURE_ROOT/injected" ]]; then',
-        '  sqlite3 "$T3_ZEN_STATE_DB" "DELETE FROM orchestration_v2_projection_runs"',
-        "fi",
-      ].join("\n"),
-    );
     const result = test.run("--run-staged-swap");
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.stderr).toContain("busy:runs=1");
-    expect((await readEvents(test)).slice(0, 3)).toEqual(["poll", "poll", "poll"]);
-    expect((await readEvents(test))[3]).toContain("quit");
-  });
 
-  it("swaps after one idle poll when all bundle processes are already gone", async () => {
-    await using test = await stageFixture();
-    await NodeFSP.writeFile(test.processList, "");
-    await test.command("sleep", "exit 95");
-    const result = test.run("--run-staged-swap");
-    expect(result.status, result.stderr).toBe(0);
-    expect(await readEvents(test)).toEqual([
-      "open -g -a " + test.installed,
-      expect.stringContaining("launchctl bootout"),
-    ]);
-  });
-
-  it("times out without replacing either bundle if a process stays alive", async () => {
-    await using test = await stageFixture();
-    test.env.T3_ZEN_SWAP_QUIET_CHECKS = "1";
-    const result = test.run("--run-staged-swap");
-    expect(result.status, result.stderr).toBe(1);
-    expect(result.stderr).toContain(
-      "Timed out waiting for Nagi T3 to quit cleanly; keeping staged app",
-    );
-    expect(await readEvents(test)).toEqual([
-      expect.stringContaining('tell application "' + test.installed + '" to quit'),
-      expect.stringContaining("launchctl bootout"),
-    ]);
+    expect(result.status, result.stderr).toBe(shellStatus);
+    expect(guardianStatus === 1 ? result.stderr : result.stdout).toContain(outcome);
+    if (guardianStatus === 75) {
+      expect(result.stdout).toContain("candidate retained at " + test.staged);
+    }
+    expect(await readEvents(test)).toEqual(["nagi-swap " + test.staged]);
     expect(await NodeFSP.readFile(NodePath.join(test.installed, "version"), "utf8")).toBe("old");
     expect(await NodeFSP.readFile(NodePath.join(test.staged, "version"), "utf8")).toBe("new");
-    expect((await NodeFSP.readdir(test.locks)).filter((entry) => entry.endsWith(".lock"))).toEqual(
-      [],
-    );
-  });
-
-  it("exits as a singleton and preserves the existing worker's launchd registration", async () => {
-    await using test = await stageFixture();
-    await createLock(test.locks, "swap", process.pid);
-    const result = test.run("--run-staged-swap");
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout).toContain("already holds the swap lock");
-    expect(await readEvents(test)).toEqual([]);
   });
 });
 
@@ -815,6 +680,15 @@ async function mockBuild(test: Awaited<ReturnType<typeof fixture>>) {
     test.command(
       "PlistBuddy",
       'if [[ "$2" == "Print :CFBundleName" ]]; then printf "%s\\n" "${FIXTURE_BUNDLE_NAME:-Nagi T3}"; fi',
+    ),
+    test.command(
+      "xcrun",
+      [
+        '[[ "$1" == clang && "${*: -2:1}" == -o ]]',
+        '[[ "$*" == *" -I$FIXTURE_ROOT/node-headers "* ]]',
+        '[[ "$*" == *"/input_lease.c "*"/lease_node.c "* ]]',
+        'touch "${@: -1}"',
+      ].join("\n"),
     ),
     test.command("codesign", "exit 0"),
     test.command(
@@ -856,45 +730,26 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       expect(await NodeFSP.readdir(test.applications)).toEqual([]);
     });
 
-    it("stages while legacy T3 Zen runs, removes and unregisters it on swap, and never quits T3 Code (Beta)", async () => {
-      await using test = await stageFixture(true);
+    it("publishes the candidate and releases both locks before calling guardian", async () => {
+      await using test = await stageFixture();
       await mockBuild(test);
-      const legacyZen = NodePath.join(test.applications, "T3 Zen.app");
-      await NodeFSP.mkdir(legacyZen, { recursive: true });
-      await NodeFSP.writeFile(
-        test.processList,
-        [
-          "42 " + legacyZen + "/Contents/MacOS/T3 Zen",
-          "99 /Applications/T3 Code (Beta).app/Contents/MacOS/T3 Code (Beta)",
-          "",
-        ].join("\n"),
-      );
-      await test.command(
-        "osascript",
-        [
-          'printf "quit %s\\n" "$*" >> "$FIXTURE_EVENTS"',
-          'printf "99 /Applications/T3 Code (Beta).app/Contents/MacOS/T3 Code (Beta)\\n" > "$FIXTURE_ROOT/processes"',
-        ].join("\n"),
-      );
-      const build = test.run("--restart");
-      expect(build.status, build.stderr).toBe(0);
+      test.env.FIXTURE_GUARDIAN_OUTCOME = "lease-busy";
+      test.env.FIXTURE_GUARDIAN_STATUS = "75";
+
+      const result = test.run("--restart");
+
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toContain("candidate retained at " + test.staged);
+      expect(await readEvents(test)).toEqual([
+        "start build",
+        "finish build",
+        "nagi-swap " + test.staged,
+      ]);
       expect(await NodeFSP.readFile(NodePath.join(test.installed, "version"), "utf8")).toBe("old");
       expect(await NodeFSP.readFile(NodePath.join(test.staged, "version"), "utf8")).toBe("build");
-      const swap = test.run("--run-staged-swap");
-      expect(swap.status, swap.stderr).toBe(0);
-      const events = await readEvents(test);
-      expect(events).toContainEqual(
-        expect.stringContaining('tell application "' + legacyZen + '" to quit'),
-      );
-      expect(events).not.toContainEqual(expect.stringContaining("T3 Code (Beta)"));
-      expect(events).not.toContainEqual(expect.stringMatching(/^open /));
-      expect(await NodeFSP.readFile(NodePath.join(test.installed, "version"), "utf8")).toBe(
-        "build",
-      );
-      await expect(NodeFSP.stat(legacyZen)).rejects.toMatchObject({ code: "ENOENT" });
-      expect((await NodeFSP.readFile(test.lsregisterEvents, "utf8")).trim().split("\n")).toContain(
-        "-u " + legacyZen,
-      );
+      await expect(
+        NodeFSP.stat(NodePath.join(test.staged, "Contents/Resources/input_lease.node")),
+      ).resolves.toBeDefined();
     });
 
     it("reports live build/stage locks together with active work", async () => {
@@ -908,7 +763,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       });
     });
 
-    it("reclaims a dead build PID and serializes two builds through installation", async () => {
+    it("reclaims a dead build PID and serializes two builds through staging", async () => {
       await using test = await fixture();
       await mockBuild(test);
       await test.command("ps", "exit 0");
@@ -956,9 +811,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
         "start second",
         "finish second",
       ]);
-      expect(await NodeFSP.readFile(NodePath.join(test.installed, "version"), "utf8")).toBe(
-        "second",
-      );
+      expect(await NodeFSP.readFile(NodePath.join(test.staged, "version"), "utf8")).toBe("second");
       expect(await NodeFSP.readdir(NodePath.join(test.repo, "release.noindex"))).toEqual([
         expect.stringMatching(/^local-fork\./),
       ]);
@@ -967,52 +820,24 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       ).toEqual([]);
     });
 
-    it("schedules the copied script with isolated launchd paths, without replacing an active worker", async () => {
+    it("marks a manual stage and clears the marker when publishing an automatic stage", async () => {
       await using test = await stageFixture();
       await mockBuild(test);
-      const result = test.run("--restart");
-      expect(result.status, result.stderr).toBe(0);
-      const events = await readEvents(test);
-      expect(events.slice(2)).toEqual([
-        expect.stringContaining("launchctl bootout"),
-        expect.stringContaining("launchctl bootstrap"),
-      ]);
-      const label = test.env.T3_ZEN_SWAP_LABEL!;
-      expect(await NodeFSP.readFile(NodePath.join(test.runtime, label + ".sh"))).toEqual(
-        await NodeFSP.readFile(script),
-      );
-      const plist = await NodeFSP.readFile(NodePath.join(test.runtime, label + ".plist"), "utf8");
-      expect(plist).toContain("<string>--run-staged-swap</string>");
-      expect(plist).toContain("<key>StandardErrorPath</key>");
-      expect(plist).toContain(test.applications.replace("&", "&amp;"));
-      expect(plist).toContain(test.stageDir);
-      expect(plist).toContain(test.database);
-      expect(plist).toContain("<key>T3_ZEN_SWAP_POLICY</key><string>idle</string>");
-      expect(plist).toContain("<key>T3_ZEN_USER_IDLE_MIN_SEC</key><string>20</string>");
+      const marker = NodePath.join(test.stageDir, ".Nagi T3 (Next).no-restart");
 
-      await createLock(test.locks, "swap", process.pid);
-      const updated = test.run("--restart");
-      expect(updated.status, updated.stderr).toBe(0);
-      expect(updated.stdout).toContain("Updated the staged app for the active swap worker");
-      expect((await readEvents(test)).slice(events.length)).toEqual([
-        "start build",
-        "finish build",
-      ]);
-      expect(await NodeFSP.readFile(NodePath.join(test.installed, "version"), "utf8")).toBe("old");
-      expect(await NodeFSP.readFile(NodePath.join(test.staged, "version"), "utf8")).toBe("build");
-    });
+      const manual = test.run("--no-restart");
+      expect(manual.status, manual.stderr).toBe(0);
+      await expect(NodeFSP.stat(marker)).resolves.toBeDefined();
+      expect(await readEvents(test)).toEqual(["start build", "finish build"]);
 
-    it("keeps a manual stage out of a previously scheduled swap", async () => {
-      await using test = await stageFixture();
-      await mockBuild(test);
-      const build = test.run("--no-restart");
-      expect(build.status, build.stderr).toBe(0);
-      const swap = test.run("--run-staged-swap");
-      expect(swap.status, swap.stderr).toBe(0);
+      const automatic = test.run("--stage-only");
+      expect(automatic.status, automatic.stderr).toBe(0);
+      await expect(NodeFSP.stat(marker)).rejects.toMatchObject({ code: "ENOENT" });
       expect(await readEvents(test)).toEqual([
         "start build",
         "finish build",
-        expect.stringContaining("launchctl bootout"),
+        "start build",
+        "finish build",
       ]);
       expect(await NodeFSP.readFile(NodePath.join(test.installed, "version"), "utf8")).toBe("old");
       expect(await NodeFSP.readFile(NodePath.join(test.staged, "version"), "utf8")).toBe("build");
