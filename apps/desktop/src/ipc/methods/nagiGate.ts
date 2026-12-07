@@ -1,5 +1,10 @@
 import * as DateTime from "effect/DateTime";
-import { NagiGateModeSchema, NagiGateStateSchema, type NagiGateState } from "@t3tools/contracts";
+import {
+  NagiGateModeSchema,
+  NagiGateStateSchema,
+  type NagiGateMode,
+  type NagiGateState,
+} from "@t3tools/contracts";
 import * as Electron from "electron";
 import * as Stream from "effect/Stream";
 import * as Clock from "effect/Clock";
@@ -112,6 +117,41 @@ const queueNagiGateVoice = makeIpcMethod({
   }),
 });
 
+export const writeNagiGateMode = Effect.fn("desktop.nagiGate.writeMode")(function* (
+  root: string,
+  mode: NagiGateMode,
+) {
+  const current = yield* readNagiGateState(root);
+  if (current?.mode === "write_only" && mode !== "active") return;
+  const now = yield* Clock.currentTimeMillis;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const random = yield* SecureRandom.SecureRandom;
+  const id = yield* random.uuidV4();
+  const temporary = path.join(root, `nagi-gate-${id}.tmp`);
+  const restRelief =
+    mode === "active" &&
+    current?.mode === "write_only" &&
+    current.until !== undefined &&
+    Date.parse(current.until) > now
+      ? current.until
+      : undefined;
+  const until =
+    mode === "active"
+      ? restRelief
+      : DateTime.formatIso(
+          DateTime.makeUnsafe(now + (mode === "briefing" ? 20 : 30) * 60_000),
+        ).replace(/\.\d{3}Z$/, "Z");
+  const encoded = yield* encodeOverride({ mode, until });
+  yield* fs.writeFileString(temporary, encoded, {
+    mode: 0o600,
+    flag: "wx",
+  });
+  yield* fs
+    .rename(temporary, path.join(root, "nagi-gate-override.json"))
+    .pipe(Effect.onError(() => fs.remove(temporary, { force: true }).pipe(Effect.ignore)));
+});
+
 const makeSetMode = (lock: Semaphore.Semaphore) =>
   makeIpcMethod({
     channel: NAGI_GATE_MODE_CHANNEL,
@@ -119,27 +159,7 @@ const makeSetMode = (lock: Semaphore.Semaphore) =>
     result: Schema.Void,
     handler: Effect.fn("desktop.ipc.nagiGate.setMode")(function* (mode) {
       const root = yield* directory;
-      if ((yield* readNagiGateState(root))?.mode === "write_only") return;
-      const now = yield* Clock.currentTimeMillis;
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const random = yield* SecureRandom.SecureRandom;
-      const id = yield* random.uuidV4();
-      const temporary = path.join(root, `nagi-gate-${id}.tmp`);
-      const until =
-        mode === "active"
-          ? undefined
-          : DateTime.formatIso(
-              DateTime.makeUnsafe(now + (mode === "briefing" ? 20 : 30) * 60_000),
-            ).replace(/\.\d{3}Z$/, "Z");
-      const encoded = yield* encodeOverride({ mode, until });
-      yield* fs.writeFileString(temporary, encoded, {
-        mode: 0o600,
-        flag: "wx",
-      });
-      yield* fs
-        .rename(temporary, path.join(root, "nagi-gate-override.json"))
-        .pipe(Effect.onError(() => fs.remove(temporary, { force: true }).pipe(Effect.ignore)));
+      yield* writeNagiGateMode(root, mode);
     }, lock.withPermits(1)),
   });
 

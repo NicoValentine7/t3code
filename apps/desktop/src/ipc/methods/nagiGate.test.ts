@@ -1,11 +1,13 @@
 import { assert, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 
-import { readNagiGateState } from "./nagiGate.ts";
+import { readNagiGateState, writeNagiGateMode } from "./nagiGate.ts";
 
 it.effect("enforces a just-started rest without waiting for the agent's next state refresh", () =>
   Effect.gen(function* () {
@@ -18,6 +20,19 @@ it.effect("enforces a just-started rest without waiting for the agent's next sta
       fs.writeFileString(path.join(root, name), JSON.stringify(value));
     yield* write("nagi-gate-override.json", { mode: "write_only", until });
     assert.equal((yield* readNagiGateState(root))?.mode, "write_only");
+
+    yield* writeNagiGateMode(root, "briefing");
+    assert.equal((yield* readNagiGateState(root))?.mode, "write_only");
+
+    yield* writeNagiGateMode(root, "active");
+    assert.deepEqual(yield* readNagiGateState(root), {
+      version: 1,
+      source: "manual",
+      mode: "active",
+      until,
+      calendarAccess: "unavailable",
+      changes: [],
+    });
 
     yield* write("nagi-gate-state.json", {
       version: 1,
@@ -32,5 +47,5 @@ it.effect("enforces a just-started rest without waiting for the agent's next sta
 
     yield* write("nagi-gate-override.json", { mode: "active" });
     assert.equal((yield* readNagiGateState(root))?.mode, "active");
-  }).pipe(Effect.provide(NodeServices.layer)),
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, SecureRandom.layerWebCrypto))),
 );
